@@ -190,10 +190,11 @@ function openHouse(world, x, z, w, d, h, wallColor, roofColor) {
   for (const [axis, c, hl] of frames) {
     const sill = new THREE.Mesh(axis === 'x' ? new THREE.BoxGeometry(winW + 0.3, 0.08, t + 0.16) : new THREE.BoxGeometry(t + 0.16, 0.08, winW + 0.3), trimMat);
     const mid = (hl.a0 + hl.a1) / 2;
-    sill.position.set(axis === 'x' ? mid : c, hl.y0 - 0.04, axis === 'x' ? c : mid);
+    // offset 1 cm from the wall's cut faces so the surfaces never coincide (z-fighting)
+    sill.position.set(axis === 'x' ? mid : c, hl.y0 - 0.01, axis === 'x' ? c : mid);
     g.add(sill);
     const head = sill.clone();
-    head.position.y = hl.y1 + 0.04;
+    head.position.y = hl.y1 + 0.01;
     g.add(head);
   }
   // inside: wooden floor, ceiling, table, shelf, rug
