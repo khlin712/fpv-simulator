@@ -156,6 +156,34 @@
 <link rel="stylesheet" href="flight.css?v=20261221-p2">
 </head>
 <body>
+  <!-- Safari notice: shown only in Safari (no Web Serial, so the RC-N3 cannot connect) -->
+  <div id="safari-note" style="position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(8,12,20,.82);font-family:-apple-system,'PingFang TC',sans-serif">
+    <div style="max-width:420px;margin:20px;padding:26px 26px 20px;border-radius:16px;background:#1b2330;color:#eef2f7;box-shadow:0 20px 60px rgba(0,0,0,.5);text-align:center">
+      <div style="font-size:34px;line-height:1">⚠️</div>
+      <h2 style="margin:10px 0 8px;font-size:20px">Safari 無法使用</h2>
+      <p style="margin:0 0 6px;line-height:1.6;color:#c9d2de">這個模擬器需要 <b>Chrome</b>（或 Edge）才能連接 DJI RC-N3 遙控器並正常運作。</p>
+      <p style="margin:0 0 18px;line-height:1.6;color:#c9d2de">請改用 Chrome 開啟此網址，或下載 Mac App。</p>
+      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+        <button id="safari-copy" style="padding:10px 16px;border:0;border-radius:10px;background:#2f8cff;color:#fff;font-size:15px;cursor:pointer">複製網址</button>
+        <a href="https://github.com/khlin712/fpv-simulator/releases/latest" style="padding:10px 16px;border-radius:10px;background:#2b3646;color:#eef2f7;font-size:15px;text-decoration:none">下載 Mac App</a>
+        <button id="safari-close" style="padding:10px 16px;border:0;border-radius:10px;background:transparent;color:#8b97a8;font-size:15px;cursor:pointer">仍要繼續</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    (() => {
+      const ua = navigator.userAgent;
+      const isSafari = /Safari\//.test(ua) && !/Chrome|Chromium|CriOS|FxiOS|Edg|OPR|Firefox/.test(ua);
+      if (!isSafari) return;
+      const note = document.getElementById('safari-note');
+      note.style.display = "flex";
+      document.getElementById('safari-close').onclick = () => note.remove();
+      document.getElementById('safari-copy').onclick = (e) => {
+        navigator.clipboard?.writeText(location.href);
+        e.target.textContent = '已複製，請貼到 Chrome';
+      };
+    })();
+  </script>
 <div id="app"></div>
 
 <!-- DJI HUD -->
