@@ -4,6 +4,8 @@ A free practice simulator for the DJI Neo 2, flown with the RC-N3 remote (or the
 
 **Play in the browser:** https://khlin712.github.io/fpv-simulator/
 
+**Mac app (Apple Silicon):** [download from Releases](https://github.com/khlin712/fpv-simulator/releases/latest) — first launch: right-click the app → Open.
+
 - Flight modes C / N / S (GPS, auto-brake) and A / M (FPV angle / acro)
 - Gate races Lv1–Lv7, waypoint route, figure eight, brake and slalom drills, orbit and dolly shots
 - RC-N3 over USB-C via Web Serial (Chrome or Edge on a desktop)
