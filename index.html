@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Neo FPV 練習場</title>
+<style>
+  :root { --fg: #f4f7fb; --dim: #aab4c3; --accent: #19e36b; --warn: #ffb020; --bad: #ff4d4d; --panel: rgba(14,18,26,0.94); --chip: rgba(10,14,20,0.55); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--fg);
+    font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Helvetica Neue", sans-serif; }
+  canvas#view { display: block; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums; }
+  .hud { position: fixed; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }
+  body.nohud .hud.opt { display: none !important; }
+
+  /* DJI-style HUD (C/N/S) */
+  #djiTop { top: 12px; left: 14px; display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  .chip { background: var(--chip); border-radius: 8px; padding: 5px 10px; text-shadow: none; }
+  .chip.mode { font-weight: 700; }
+  .chip.ok { color: var(--accent); }
+  .chip.warn { color: var(--warn); }
+  #djiBottom { left: 14px; bottom: 14px; display: flex; align-items: flex-end; gap: 12px; }
+  #minimap { width: 190px; height: 190px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.35); background: #2c3d24; }
+  #telem { display: grid; grid-template-columns: auto auto; gap: 2px 14px; font-size: 15px; background: var(--chip); padding: 8px 12px; border-radius: 10px; text-shadow: none; }
+  #telem .k { color: var(--dim); font-size: 12px; align-self: center; }
+  #gimbal { right: 18px; top: 50%; transform: translateY(-50%); height: 220px; width: 44px; }
+  #gimbal .track { position: absolute; left: 20px; top: 0; bottom: 0; width: 3px; background: rgba(255,255,255,0.45); border-radius: 2px; }
+  #gimbal .zero { position: absolute; left: 12px; width: 19px; height: 2px; background: #fff; }
+  #gimbal .knob { position: absolute; left: 13px; width: 17px; height: 17px; margin-top: -8px; border-radius: 50%; background: var(--accent); border: 2px solid #fff; }
+  #gimbal .lbl { position: absolute; right: -6px; font-size: 11px; color: var(--dim); }
+  #gimbal .val { position: absolute; left: -30px; font-size: 12px; margin-top: -8px; }
+
+  /* FPV OSD (A/M) */
+  #osd { top: 14px; left: 16px; font-size: 15px; line-height: 1.55; }
+  #osd .big { font-size: 20px; font-weight: 700; }
+  #thrBar { left: 16px; bottom: 120px; width: 14px; height: 140px; border: 1px solid rgba(255,255,255,0.6); border-radius: 4px; }
+  #thrBar .fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); border-radius: 3px; }
+
+  #task { top: 12px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 14px; }
+  #task .title { color: var(--dim); }
+  #task .big { font-size: 28px; font-weight: 700; }
+  #rcbadge { top: 12px; right: 16px; text-align: right; font-size: 13px; line-height: 1.5; }
+  #center { top: 40%; left: 50%; transform: translate(-50%, -50%); text-align: center; font-size: 26px; font-weight: 700; max-width: 80vw; }
+  #center small { display: block; font-size: 16px; font-weight: 400; margin-top: 6px; color: #dde3ea; }
+  #crosshair { left: 50%; top: 50%; transform: translate(-50%,-50%); font-size: 20px; opacity: 0.6; }
+  #sticks { bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 18px; }
+  .stick { width: 76px; height: 76px; border: 2px solid rgba(255,255,255,0.5); border-radius: 10px; position: relative; background: rgba(0,0,0,0.25); }
+  .stick::before, .stick::after { content: ''; position: absolute; background: rgba(255,255,255,0.25); }
+  .stick::before { left: 50%; top: 4px; bottom: 4px; width: 1px; }
+  .stick::after { top: 50%; left: 4px; right: 4px; height: 1px; }
+  .stick .dot { position: absolute; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: var(--accent); left: 50%; top: 50%; }
+  #pointer .mark { position: absolute; transform: translate(-50%, -50%); font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap;
+    background: rgba(10,40,22,0.6); border: 1px solid #19e36b; border-radius: 999px; padding: 1px 7px; text-shadow: none; }
+  #pointer .mark .dy { color: #8ff5b8; margin-left: 6px; font-weight: 700; }
+  #pointer .ring { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 2px solid #19e36b; border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(0,0,0,0.35), 0 0 6px rgba(25,227,107,0.6); animation: ptrPulse 1.1s ease-in-out infinite; }
+  #pointer.wrong .mark { border-color: #ff5a52; background: rgba(70,12,12,0.78); }
+  #pointer.wrong .ring { border-color: #ff5a52; box-shadow: 0 0 0 2px rgba(0,0,0,0.35), 0 0 12px rgba(255,90,82,0.7); }
+  #pointer.wrong .arrow::before { background: #ff5a52; }
+  @keyframes ptrPulse { 50% { transform: scale(1.12); opacity: 0.8; } }
+  #pointer .arrow { position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px; }
+  #pointer .arrow::before { content: ''; position: absolute; inset: 0;
+    background: #19e36b; clip-path: polygon(50% 0, 100% 72%, 66% 72%, 66% 100%, 34% 100%, 34% 72%, 0 72%);
+    filter: drop-shadow(0 0 2px #000); }
+  #pointer .arrow::after { content: ''; position: absolute; inset: 6px 14px 4px; background: rgba(0,0,0,0.0); }
+  #pointer .behind { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); font-size: 13px; font-weight: 700; color: #fff;
+    background: rgba(160,30,30,0.7); border-radius: 8px; padding: 3px 9px; white-space: nowrap; }
+
+  /* overlays */
+  .card { position: fixed; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 14px; padding: 18px 22px; min-width: 340px; max-width: 460px; z-index: 8; box-shadow: 0 10px 40px rgba(0,0,0,0.5); display: none; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card .score { font-size: 46px; font-weight: 800; line-height: 1.1; }
+  .card .score small { font-size: 16px; color: var(--dim); font-weight: 400; }
+  .card table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+  .card td { padding: 4px 0; }
+  .card td:last-child { text-align: right; }
+  .card ul { margin: 6px 0 10px; padding-left: 20px; font-size: 14px; line-height: 1.6; }
+  .card .btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .card .hint { font-size: 12.5px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
+  #resultCard { top: 70px; }
+  #crashCard { top: 50%; transform: translate(-50%, -50%); border-color: rgba(255,77,77,0.5); }
+  .prog { height: 4px; background: rgba(255,255,255,0.15); border-radius: 2px; margin-top: 4px; }
+  .prog div { height: 100%; background: var(--accent); border-radius: 2px; width: 0; }
+
+  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid rgba(255,255,255,0.25); background: #232a36; color: var(--fg); padding: 7px 12px; }
+  button:hover { background: #2e3746; }
+  button.primary { background: #19a35a; border-color: #19a35a; color: #fff; font-weight: 700; }
+  button.on { background: #19a35a; border-color: #19a35a; color: #fff; }
+  #openPanel { position: fixed; right: 16px; bottom: 16px; z-index: 5; }
+  #panel { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; background: var(--panel); padding: 18px 18px 80px; overflow-y: auto; z-index: 10;
+    border-left: 1px solid rgba(255,255,255,0.1); transform: translateX(100%); transition: transform 0.2s ease; }
+  #panel.open { transform: translateX(0); }
+  #panel h2 { margin: 0 0 4px; font-size: 20px; }
+  #panel h3 { margin: 22px 0 8px; font-size: 14px; color: var(--dim); letter-spacing: 0.04em; }
+  #panel .row { display: flex; align-items: center; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+  #panel label { font-size: 14px; }
+  #panel .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  #panel .seg button { padding: 6px 10px; font-size: 14px; }
+  #panel input[type=range] { flex: 1; min-width: 120px; }
+  #panel .val { width: 56px; text-align: right; font-size: 13px; }
+  #panel .note { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 6px 0; }
+  #panel table { width: 100%; font-size: 12.5px; border-collapse: collapse; }
+  #panel th, #panel td { padding: 3px 4px; text-align: right; border-bottom: 1px solid rgba(255,255,255,0.07); }
+  #panel th:first-child, #panel td:first-child { text-align: left; }
+  #panel td.est { color: var(--warn); }
+  #rcraw { font-size: 12px; color: var(--dim); }
+  #rcmsg { font-size: 13px; margin-top: 6px; line-height: 1.5; }
+  #rcmsg.bad { color: var(--bad); }
+  #rcmsg.good { color: var(--accent); }
+  kbd { background: #2b3240; border: 1px solid #3d4757; border-radius: 4px; padding: 0 5px; font-size: 12px; font-family: inherit; }
+  .keys { font-size: 12.5px; color: var(--dim); line-height: 1.9; }
+
+#view {position:absolute;inset:0;margin:auto}
+#pointer {top:0;left:0}
+#panel {max-width:100vw}
+#lab {background:#15232c;border:1px solid #39515d;border-radius:12px;padding:10px 12px;margin-top:14px;font-size:13px}
+#lab summary {cursor:pointer;padding:6px 0;font-weight:600}
+#lab>summary {color:#65e5b8;font-size:15px}
+#lab small {float:right;font:11px monospace;letter-spacing:1px;padding-top:4px}
+#lab details {padding:6px 0;border-top:1px solid #ffffff20}
+#lab button, #lab select, #lab input[type=number],#lab textarea {background:#243542;border:1px solid #526371;border-radius:6px;color:white;font-size:13px;padding:6px;max-width:100%}
+#lab button:hover {background:#355368}
+#lab input[type=number] {width:60px}
+#lab textarea {width:100%}
+#lab .row.changed label {color:#ffbe68 !important}
+#lab .row.changed label::before {content:'● ';}
+#lab .changed-count {color:#ffbe68;font-weight:400;font-size:12px;margin-left:6px}
+#lab .group-reset {font-size:12px;padding:3px 8px}
+#lab .measure-steps {padding-left:20px;margin:6px 0}
+#lab .measure-steps li {margin:4px 0}
+#lab #testFlight {background:#65e5b8;color:#10271d}
+#lab input[type=range] {min-width:70px;width:70px;accent-color:#65e5b8}
+#lab output {font:12px monospace;color:#9ff3d8;width:38px;text-align:right}
+#lab label {font-size:13px}
+#lab canvas {width:100%;background:repeating-linear-gradient(0deg,#101b24 0 19px,#2b3b44 20px)}
+#labStatus,#calStatus,#fitStatus {color:#8deacc;line-height:1.6;margin:5px 0}
+#orientation {left:50%;bottom:max(108px,14%);transform:translateX(-50%);padding:6px 12px;background:#081421d9;border-radius:8px;font-size:12px;white-space:nowrap}
+#orientation b:first-child{color:#ff6578} #orientation b:last-child{color:#43ffac}
+#groundInfo {left:50%;bottom:max(142px,18%);transform:translateX(-50%);background:#0c1925cf;border-radius:7px;padding:5px 11px;color:#d8faff;font-size:13px;white-space:nowrap}
+#groundOptions {background:#15232c;padding:5px 12px;border-radius:9px;margin:10px 0}
+#buttonPanel {margin:10px 0;background:#15232c;border:1px solid #39515d;border-radius:10px;padding:10px;font-size:13px}
+#buttonPanel summary {color:#65e5b8;cursor:pointer;font-weight:600;padding:4px}
+#buttonPanel select {min-width:0;width:100%;background:#263847;color:white;border:1px solid #506375;padding:6px 2px;border-radius:5px}
+#buttonPanel .bindingRow {display:grid;grid-template-columns:22% 1fr 1fr;gap:5px;margin:6px 0;align-items:center;font-size:12px}
+#buttonPanel button {font-size:12px}
+#keyLamps {display:flex;gap:4px;margin:10px 0}
+#keyLamps span {flex:1;padding:5px 0;text-align:center;border-radius:5px;background:#334759}
+#keyLamps .pressed {background:#65e5b8;color:#082e28}
+#btnState,#padState {margin-top:8px;color:#cddaea;overflow-wrap:anywhere}
+#captures a {color:#76eace}
+#captures {max-height:160px;overflow:auto}
+</style>
+<link rel="stylesheet" href="flight.css?v=20261221-p2">
+</head>
+<body>
+<div id="app"></div>
+
+<!-- DJI HUD -->
+<div id="djiTop" class="hud opt"></div>
+<div id="djiBottom" class="hud opt">
+  <canvas id="minimap" width="380" height="380"></canvas>
+  <div id="telem" class="mono"></div>
+</div>
+<div id="gimbal" class="hud opt">
+  <div class="track"></div><div class="zero"></div><div class="knob"></div><div class="val mono"></div>
+  <div class="lbl" style="top:-16px">+70°</div><div class="lbl" style="bottom:-16px">-90°</div>
+</div>
+<!-- FPV OSD -->
+<div id="osd" class="hud opt mono"></div>
+<div id="thrBar" class="hud opt"><div class="fill"></div></div>
+
+<div id="task" class="hud"></div>
+<div id="rcbadge" class="hud mono"></div>
+<div id="center" class="hud"></div>
+<div id="crosshair" class="hud opt">+</div>
+<div id="groundInfo" class="hud opt" hidden></div>
+<div class="hud opt" id="orientation" hidden><b>機左紅單紋</b>　<span style="color:#ff9742">橘色機尾</span>　<b>機右綠雙紋</b></div>
+<div id="pointer" class="hud opt"><div class="ring"></div><div class="arrow"></div><div class="mark"></div><div class="behind"></div></div>
+<div id="sticks" class="hud opt">
+  <div class="stick" id="stickL"><div class="dot"></div></div>
+  <div class="stick" id="stickR"><div class="dot"></div></div>
+</div>
+
+<div id="resultCard" class="card"></div>
+<div id="crashCard" class="card"></div>
+
+<button id="openPanel">⚙ 設定 (Tab)</button>
+
+<div id="panel">
+  <header>
+    <div class="ptitle"><h2>Neo FPV 練習場</h2><button id="closePanel" aria-label="關閉設定">×</button></div>
+    <div class="pstatus" id="pstatus"></div>
+    <nav id="jump" role="tablist">
+      <button data-tab="practice" role="tab">🎯<span>練習</span></button>
+      <button data-tab="flight" role="tab">🚁<span>飛行</span></button>
+      <button data-tab="view" role="tab">🖥<span>畫面</span></button>
+      <button data-tab="remote" role="tab">🎮<span>遙控器</span></button>
+      <button data-tab="more" role="tab">⚙<span>更多</span></button>
+    </nav>
+  </header>
+
+  <section class="tab" data-tab="practice">
+    <div id="taskSeg" class="tasks"></div>
+    <div class="taskinfo">
+      <div class="note" id="taskDesc"></div>
+      <div id="noseOptions" hidden><label class="check"><input type="checkbox" id="noseHints"> 顯示對頭打桿提示與機身圖例</label></div>
+      <label class="check"><input type="checkbox" id="brakeHint"> 精準煞停：顯示預估停止點（藍色錐）</label>
+    </div>
+  </section>
+
+  <section class="tab" data-tab="flight">
+    <div class="group">
+      <div class="glabel">飛行模式</div>
+      <div class="seg wide" id="modeSeg">
+        <button data-v="C">C<small>平穩</small></button>
+        <button data-v="N">N<small>一般</small></button>
+        <button data-v="S">S<small>運動</small></button>
+        <button data-v="A">A<small>自穩</small></button>
+        <button data-v="M">M<small>手動</small></button>
+      </div>
+      <details class="help"><summary>模式說明</summary>
+        <div class="note">C/N/S 依照 DJI Neo 2 官方規格：放開搖桿自動煞車、定點懸停。<br>
+        C／N／S 在空中按空白鍵會先減速再降落，再按一次或推升可取消。也可自行下降，落地後油門保持最低 1 秒停槳。<br>
+        A 自穩（FPV Angle 模式）：會自動回正，但油門要自己控制，鏡頭跟著機身傾斜。M 手動（Acro）：完全手動。A／M 的空白鍵會立即停槳。<br>
+        真機 Neo 2 搭 RC-N3 沒有 A/M 模式，要換 FPV 遙控器 3 才能手動飛；這兩個是為之後升級做準備。</div>
+      </details>
+    </div>
+    <div class="group">
+      <div class="glabel">S 模式速度倍率</div>
+      <div class="slider"><input type="range" id="sportMul" min="1" max="2" step="0.1"><span class="val mono" id="sportMulV"></span></div>
+      <div class="note" id="sportNote"></div>
+    </div>
+    <details class="group fold"><summary>各模式規格</summary>
+      <table id="paramTable"></table>
+      <div class="note"><span style="color:var(--warn)">橘色</span>＝DJI 沒有公布，目前是估計值，之後可以用真機實測校正。</div>
+    </details>
+    <details class="group fold"><summary>A / M 手感</summary>
+      <div class="slider"><label>最大轉速</label><input type="range" id="rate" min="150" max="900" step="10"><span class="val mono" id="rateV"></span></div>
+      <div class="slider"><label>Expo</label><input type="range" id="expo" min="0" max="0.9" step="0.05"><span class="val mono" id="expoV"></span></div>
+      <div class="slider"><label>推重比</label><input type="range" id="twr" min="2" max="8" step="0.1"><span class="val mono" id="twrV"></span></div>
+      <div class="slider"><label>鏡頭上仰</label><input type="range" id="uptilt" min="0" max="45" step="5"><span class="val mono" id="uptiltV"></span></div>
+      <label class="check"><input type="checkbox" id="centerHover"> 油門回中 = 懸停推力（RC-N3 建議開）</label>
+      <div class="note">只是把搖桿中點對到「機身水平時」剛好懸停的推力，不會幫你定高；機身一傾斜就要自己補油門。</div>
+    </details>
+  </section>
+
+  <section class="tab" data-tab="view">
+    <div class="group">
+      <div class="glabel">視角 <kbd>V</kbd></div>
+      <div class="seg wide" id="viewSeg">
+        <button data-v="fpv">第一人稱</button>
+        <button data-v="chase">跟隨</button>
+        <button data-v="ground">地面目視</button>
+      </div>
+      <div id="groundOptions" hidden>
+        <div class="slider"><label for="groundFov">地面視野</label><input type="range" id="groundFov" min="16" max="90" step="2"><span id="groundFovV" class="val mono"></span></div>
+        <label class="check"><input type="checkbox" id="groundTrack"> 原地轉頭跟看飛機</label>
+        <div class="note">站在起飛點後方 5 m，眼高 1.65 m。滾輪縮放，取消跟看可鎖定正前方。</div>
+      </div>
+      <details class="help"><summary>怎麼看機身方向</summary>
+        <div class="note">跟隨視角可按住滑鼠拖曳查看機身，放開回到機尾。前槳較寬，尾端有橘色雙翼。機背黑底白箭頭朝前，機腹有黃色叉號。以機頭為準，左紅單條、右綠雙條。</div>
+      </details>
+    </div>
+    <div class="group">
+      <div class="glabel">畫面上顯示</div>
+      <div class="toggles">
+        <label class="check"><input type="checkbox" id="showHud"> 儀表 HUD <kbd>H</kbd></label>
+        <label class="check"><input type="checkbox" id="showMap"> 小地圖</label>
+        <label class="check"><input type="checkbox" id="showSticks"> 搖桿動態</label>
+        <label class="check"><input type="checkbox" id="showTrail"> 飛行軌跡 <kbd>T</kbd></label>
+      </div>
+    </div>
+    <div class="group">
+      <div class="glabel">視野角</div>
+      <div class="slider"><input type="range" id="fov" min="35" max="150" step="1"><span class="val mono" id="fovV"></span></div>
+    </div>
+  </section>
+
+  <section class="tab" data-tab="remote">
+    <div class="group">
+      <div class="row btnrow">
+        <button id="rcConnect" class="primary">連接 RC-N3</button>
+        <button id="rcDisconnect">中斷</button>
+        <button id="rcCenter">校準中心</button>
+      </div>
+      <div id="rcmsg"></div>
+      <div id="rcraw" class="mono"></div>
+      <details class="help"><summary>連線步驟</summary>
+        <div class="note">遙控器底部 USB-C 接電腦、開機、不要連飛機。清單裡選「C5」；沒反應就中斷後改選另一個。未儲存行程時會自動校準中心（請放開搖桿）。</div>
+      </details>
+    </div>
+    <div class="group">
+      <div class="glabel">搖桿模式</div>
+      <div class="seg wide" id="stickModeSeg">
+        <button data-v="2">美國手 Mode 2</button>
+        <button data-v="1">日本手 Mode 1</button>
+      </div>
+      <div class="slider"><label>死區</label><input type="range" id="deadzone" min="0" max="0.1" step="0.005"><span class="val mono" id="deadzoneV"></span></div>
+      <div class="glabel sub">反向</div>
+      <div class="toggles four">
+        <label class="check"><input type="checkbox" data-inv="throttle"> 油門</label>
+        <label class="check"><input type="checkbox" data-inv="yaw"> 轉向</label>
+        <label class="check"><input type="checkbox" data-inv="pitch"> 前後</label>
+        <label class="check"><input type="checkbox" data-inv="roll"> 左右</label>
+      </div>
+    </div>
+    <details id="buttonPanel" class="group fold"></details>
+  </section>
+
+  <section class="tab" data-tab="more">
+    <div class="group">
+      <label class="check"><input type="checkbox" id="sound"> 馬達聲音</label>
+    </div>
+    <details id="lab" class="group fold"></details>
+    <details class="group fold"><summary>快捷鍵</summary>
+      <div class="keys">
+        <kbd>空白</kbd> 啟動／降落／停槳<br><kbd>P</kbd> 暫停　<kbd>R</kbd> 回起點重來　<kbd>Backspace</kbd> 回到 5 秒前<br>
+        <kbd>V</kbd> 切換視角　<kbd>T</kbd> 軌跡　<kbd>H</kbd> HUD　<kbd>F</kbd> 全螢幕<br>
+        <kbd>G</kbd> 雲台回正／俯拍　<kbd>1</kbd>–<kbd>5</kbd> C/N/S/A/M　<kbd>Tab</kbd> 開關設定<br>
+        鍵盤飛行：<kbd>W</kbd><kbd>S</kbd> 升降　<kbd>A</kbd><kbd>D</kbd> 轉向　方向鍵 前後左右　<kbd>Q</kbd><kbd>E</kbd> 雲台
+      </div>
+    </details>
+    <div class="group"><button id="resetBest" class="danger">清除所有最佳成績</button></div>
+    <div class="note">打開設定時遊戲會暫停。</div>
+  </section>
+</div>
+
+<div id="startup" role="status" style="position:fixed;inset:0;z-index:20;background:#0d1b29;display:grid;place-content:center;text-align:center">
+  <p>正在載入飛行場景…</p>
+  <button hidden onclick="location.reload()">重新載入</button>
+</div>
+<script>
+  // Use one revision across the local module graph, including nested imports.
+  const revision = '20261221-p1';
+  const modules = 'airframe bench capture controls display gateguide handling history input lab landscape main minimap missions observer physics rc remote-buttons remote-panel scenery sim-return trail venues world'.split(' ');
+  const map = document.createElement('script');
+  map.type = 'importmap';
+  map.textContent = JSON.stringify({ imports: Object.fromEntries(modules.map(name => {
+    const path = './js/' + name + '.js';
+    return [path, path + '?v=' + revision];
+  })) });
+  document.head.append(map);
+  const startup = document.getElementById('startup');
+  import('./js/main.js').then(() => startup.remove()).catch(error => {
+    console.error(error);
+    startup.querySelector('p').textContent = '飛行場景載入失敗 · ' + error.message;
+    startup.querySelector('button').hidden = false;
+  });
+</script>
+</body>
+</html>

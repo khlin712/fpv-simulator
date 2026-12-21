@@ -1,0 +1,15 @@
+{
+  "name": "neo-fpv",
+  "productName": "Neo FPV 練習場",
+  "version": "1.0.0",
+  "description": "Neo FPV 練習場 Mac App",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build": "bash build.sh"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

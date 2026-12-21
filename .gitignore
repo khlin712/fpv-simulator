@@ -1,0 +1,4 @@
+.DS_Store
+.claude/
+mac-app/node_modules/
+mac-app/dist/

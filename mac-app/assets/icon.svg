@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16384f"/>
+      <stop offset="0.55" stop-color="#0c1d2c"/>
+      <stop offset="1" stop-color="#070f18"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#19e36b" stop-opacity="0.28"/>
+      <stop offset="0.6" stop-color="#19e36b" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#19e36b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7dffb1"/>
+      <stop offset="1" stop-color="#12b956"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d9e2ea"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  </defs>
+
+  <!-- tile -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+  <g clip-path="url(#tile)">
+    <circle cx="512" cy="512" r="400" fill="url(#glow)"/>
+    <!-- faint speed lines -->
+    <g stroke="#7fd8ff" stroke-opacity="0.10" stroke-width="6" stroke-linecap="round">
+      <line x1="150" y1="820" x2="420" y2="600"/>
+      <line x1="874" y1="820" x2="604" y2="600"/>
+      <line x1="300" y1="900" x2="470" y2="640"/>
+      <line x1="724" y1="900" x2="554" y2="640"/>
+    </g>
+  </g>
+  <rect x="101" y="101" width="822" height="822" rx="185" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="2"/>
+
+  <!-- race gate ring with glow -->
+  <circle cx="512" cy="512" r="292" fill="none" stroke="#19e36b" stroke-width="40" opacity="0.55" filter="url(#soft)"/>
+  <circle cx="512" cy="512" r="292" fill="none" stroke="url(#ring)" stroke-width="30"/>
+
+  <!-- drone, top view (compact body, four ducted props) -->
+  <g filter="url(#shadow)">
+    <g fill="none" stroke="#e9eff4" stroke-width="34" stroke-linecap="round">
+      <line x1="512" y1="512" x2="384" y2="392"/>
+      <line x1="512" y1="512" x2="640" y2="392"/>
+      <line x1="512" y1="512" x2="384" y2="632"/>
+      <line x1="512" y1="512" x2="640" y2="632"/>
+    </g>
+    <g>
+      <circle cx="384" cy="392" r="98" fill="#13232f" stroke="url(#body)" stroke-width="22"/>
+      <circle cx="640" cy="392" r="98" fill="#13232f" stroke="url(#body)" stroke-width="22"/>
+      <circle cx="384" cy="632" r="98" fill="#13232f" stroke="url(#body)" stroke-width="22"/>
+      <circle cx="640" cy="632" r="98" fill="#13232f" stroke="url(#body)" stroke-width="22"/>
+      <!-- spinning props -->
+      <g fill="#9fb4c4" fill-opacity="0.28">
+        <circle cx="384" cy="392" r="72"/><circle cx="640" cy="392" r="72"/>
+        <circle cx="384" cy="632" r="72"/><circle cx="640" cy="632" r="72"/>
+      </g>
+      <g fill="#ffffff" fill-opacity="0.9">
+        <circle cx="384" cy="392" r="14"/><circle cx="640" cy="392" r="14"/>
+        <circle cx="384" cy="632" r="14"/><circle cx="640" cy="632" r="14"/>
+      </g>
+    </g>
+    <rect x="446" y="410" width="132" height="210" rx="56" fill="url(#body)"/>
+    <!-- camera on the nose -->
+    <circle cx="512" cy="452" r="26" fill="#0d1b28"/>
+    <circle cx="512" cy="452" r="12" fill="#3fd0ff"/>
+    <circle cx="505" cy="445" r="4" fill="#ffffff"/>
+  </g>
+</svg>
