@@ -1,4 +1,4 @@
-// Race track south of home with two cars racing around it, for practising
+// Race track south of home with five cars racing around it, for practising
 // follow / chase shots. The cars run on simulation time (step() is called
 // from the physics loop), so they stop when the game pauses.
 import * as THREE from '../vendor/three.module.js';
