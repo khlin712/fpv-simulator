@@ -1,6 +1,7 @@
 import { pineGeometry } from './landscape.js';
 import * as THREE from '../vendor/three.module.js';
 import { buildScenery, wallTexture } from './scenery.js';
+import { RaceTrack, TRACK_RECT } from './racetrack.js';
 
 // Small seeded RNG so the world looks the same every time.
 function rng(seed) {
@@ -142,6 +143,7 @@ export class World {
     this.zones.push({ x: TRAINING.orbit.x, z: TRAINING.orbit.z, r: 21 });
     this.rects.push({ x0: TRAINING.eight.x - 42, x1: TRAINING.eight.x + 42, z0: TRAINING.eight.z - 32, z1: TRAINING.eight.z + 34 });
     this.rects.push({ x0: -40, x1: 40, z0: TRAINING.dollyZ - 8, z1: TRAINING.dollyZ + 8 });
+    this.rects.push(TRACK_RECT); // race track (racetrack.js)
     this.rects.push(TRAINING.courseWest, TRAINING.courseEast, TRAINING.courseNW, TRAINING.courseNE, TRAINING.courseSE, TRAINING.courseS);
     this._build();
   }
@@ -202,6 +204,7 @@ export class World {
 
     this._buildGates();
     this._buildBuildings();
+    this.race = new RaceTrack(this);
     this._updateScenery = buildScenery(this, rng(2024));
     this._buildTrees();
     this._buildHoverTarget();
@@ -320,7 +323,8 @@ export class World {
     const mats = ['#c9c2b6', '#b5bcc6', '#d6c7a8', '#a9a39a'].map((c) => new THREE.MeshLambertMaterial({ map: wallTexture(c) }));
     const roof = new THREE.MeshLambertMaterial({ color: '#7a4b3a' });
     const spots = [
-      [-30, -40], [-45, -10], [-35, 30], [90, -60], [95, 10], [80, 45], [40, -95], [-20, -90],
+      // three southern buildings made room for the race track
+      [-30, -40], [-45, -10], [-35, 30], [95, 10], [80, 45],
     ];
     for (const [x, z] of spots) {
       const w = 6 + r() * 8;

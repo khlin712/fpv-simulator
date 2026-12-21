@@ -840,6 +840,136 @@ export class OrbitShot extends Mission {
   }
 }
 
+// Follow shot: keep the red race car framed from behind while it laps the track.
+export class FollowCar extends Mission {
+  constructor(ctx) {
+    super(ctx);
+    this.id = 'follow';
+    this.name = '跟拍賽車';
+    this.desc =
+      '五台賽車從起跑格出發，互相超車。飛到紅車（7 號）後方 6–18 m 跟住它 40 秒，讓車子一直在畫面中央。直線約 45 km/h，比 S 模式極速（43 km/h）快一點，要抄內線、預判彎道才跟得住。';
+    this.duration = 40;
+    this.v = new THREE.Vector3();
+    this.resetRun();
+  }
+  get car() {
+    return this.ctx.world.race.cars[0];
+  }
+  activate() {
+    super.activate();
+    this.ctx.world.race.start(); // cars only exist while this practice is on
+    this.ctx.reposition(...this.startPose());
+    this.resetRun();
+  }
+  deactivate() {
+    super.deactivate();
+    this.ctx.world.race.stop();
+  }
+  // 15 m behind the red car, 4 m up, facing along the track
+  startPose() {
+    const race = this.ctx.world.race;
+    const car = this.car;
+    const p = race.at(car.s - 15, 0);
+    p.y = 4;
+    const ahead = race.at(car.s - 13, 0);
+    return [p, Math.atan2(-(ahead.x - p.x), -(ahead.z - p.z))];
+  }
+  onReset() {
+    // a fresh start from the grid each attempt
+    if (this.ctx.world.race.active) this.ctx.world.race.start();
+    this.resetRun();
+  }
+  onRewind() {
+    this.resetRun();
+  }
+  onCrash() {
+    this.resetRun();
+  }
+  resetRun() {
+    this.running = false;
+    this.t = 0;
+    this.errs = [];
+    this.dists = [];
+    this.behind = 0;
+    this.lost = 0;
+    this.live = { d: 0, err: 1, visible: false, behind: false };
+  }
+  measure() {
+    const { drone, fpvCam } = this.ctx;
+    const car = this.car;
+    const target = this.v.copy(car.pos);
+    target.y = 0.8;
+    const d = Math.hypot(drone.pos.x - car.pos.x, drone.pos.z - car.pos.z);
+    target.project(fpvCam);
+    const visible = target.z < 1 && Math.abs(target.x) < 1 && Math.abs(target.y) < 1;
+    const err = visible ? Math.min(1, Math.hypot(target.x, target.y)) : 1;
+    // behind = the drone sits within 60° of straight behind the car
+    const bx = car.pos.x - drone.pos.x;
+    const bz = car.pos.z - drone.pos.z;
+    const behind = (bx * car.dir.x + bz * car.dir.z) / Math.max(1e-6, Math.hypot(bx, bz)) > 0.5;
+    return { d, err, visible, behind };
+  }
+  step(dt) {
+    const { drone } = this.ctx;
+    if (!drone.armed || drone.onGround) return;
+    const m = (this.live = this.measure());
+    if (!this.running) {
+      if (m.visible && m.d < 22 && m.behind) {
+        this.running = true;
+        this.ctx.flash('開始跟拍！', 900);
+      } else return;
+    }
+    this.t += dt;
+    this.errs.push(m.err);
+    this.dists.push(m.d);
+    if (m.behind) this.behind += dt;
+    if (!m.visible) this.lost += dt;
+    if (this.lost > 3 || m.d > 40) {
+      this.ctx.flash(m.d > 40 ? '跟丟了（超過 40 m），重新開始' : '車子離開畫面太久，重新開始', 1800);
+      this.resetRun();
+      return;
+    }
+    if (this.t >= this.duration) {
+      const mean = (a) => a.reduce((x, v) => x + v, 0) / a.length;
+      const std = (a) => {
+        const k = mean(a);
+        return Math.sqrt(mean(a.map((v) => (v - k) ** 2)));
+      };
+      const avgErr = mean(this.errs);
+      const inBand = this.dists.filter((d) => d >= 6 && d <= 18).length / this.dists.length;
+      const dStd = std(this.dists);
+      const behindRatio = this.behind / this.t;
+      const score =
+        45 * clamp01(1 - avgErr / 0.5) + 20 * inBand + 15 * clamp01(1 - dStd / 5) + 20 * behindRatio;
+      this.result('跟拍賽車', score, [
+        ['主體置中率', `${Math.round(100 * (1 - avgErr))}%`],
+        ['距離在 6–18 m', `${Math.round(100 * inBand)}%`],
+        ['距離', `${mean(this.dists).toFixed(1)} ± ${dStd.toFixed(1)} m`],
+        ['從後方跟拍', `${Math.round(100 * behindRatio)}%`],
+        ['主體遺失', `${this.lost.toFixed(1)} 秒`],
+      ]);
+      this.resetRun();
+    }
+  }
+  hud() {
+    const m = this.live;
+    const dist = m.d < 6 ? '太近' : m.d > 18 ? '太遠' : '剛好';
+    return {
+      title: `跟拍賽車 · 紅車 7 號 第 ${this.ctx.world.race.order().indexOf(this.car) + 1} 名`,
+      big: this.running ? `${Math.max(0, this.duration - this.t).toFixed(1)} s` : '飛到紅車後方開始',
+      sub: `距離 ${m.d.toFixed(0)} m ${dist}（6–18）　置中 ${m.visible ? Math.round((1 - m.err) * 100) : 0}%　${m.behind ? '在後方' : '不在後方'}`,
+    };
+  }
+  pointer() {
+    const p = this.car.pos.clone();
+    p.y = 1;
+    return { pos: p, label: `紅車 ${this.live.d.toFixed(0)}m` };
+  }
+  mapMarks() {
+    return this.ctx.world.race.cars.map((c, i) => ({ x: c.pos.x, z: c.pos.z, color: c.color, r: i ? 2.5 : 4 }));
+  }
+}
+
 // Lateral stations are named from the observer's perspective. The controller
 // stays body-relative, including when the pilot switches views mid-exercise.
 export class NoseIn extends Mission {
@@ -1772,4 +1902,5 @@ export const MISSION_TYPES = [
   SlalomDrill,
   ReverseDolly,
   OrbitShot,
+  FollowCar,
 ];

@@ -1120,6 +1120,7 @@ function physicsStep(dt) {
   const wasArmed = drone.armed;
   const wasAirborne = !drone.onGround;
   const wasLanding = drone.landing;
+  world.race.step(dt); // the race cars run on sim time, so they stop when paused
   if (!drone.waitForCenter) drone.step(dt, sticks, world);
   const dist = Math.hypot(drone.pos.x, drone.pos.z);
   if (!drone.crashed && (dist > MAX_R || drone.pos.y > MAX_ALT))
