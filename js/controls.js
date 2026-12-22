@@ -94,11 +94,13 @@ export function moveGimbal(g, d, wheel, dt) {
   }
   const follow = 1 - Math.exp((-dt * 1000) / Math.max(h.gFollow, 1));
   g.camYaw = (g.camYaw ?? d.yaw) + (d.yaw - (g.camYaw ?? d.yaw)) * follow;
-  // bounded mechanical travel and servo speed (240°/s)
-  g.compPitch = approach(g.compPitch || 0, clamp(g.gimbal - d.tiltPitch, -90 * DEG, 70 * DEG), dt * 240 * DEG);
+  // The gimbal and the electronic stabiliser hold the horizon from gyro data,
+  // so they keep up with any tilt the drone can make (S-mode reversals reach
+  // ~320°/s). A slower limit here swings the picture on quick left-right moves.
+  g.compPitch = approach(g.compPitch || 0, clamp(g.gimbal - d.tiltPitch, -130 * DEG, 110 * DEG), dt * 1500 * DEG);
   g.compRoll = approach(
     g.compRoll || 0,
     clamp(-d.tiltRoll, -h.compensation * DEG, h.compensation * DEG),
-    dt * 240 * DEG,
+    dt * 1500 * DEG,
   );
 }

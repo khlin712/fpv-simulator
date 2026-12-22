@@ -1,6 +1,8 @@
-import { pineGeometry } from './landscape.js';
+import { HAZE } from './landscape.js';
+import { SUN, shared, surface } from './surfaces.js';
+import { Grass, pineCrown, pineMaterial } from './foliage.js';
 import * as THREE from '../vendor/three.module.js';
-import { buildScenery, wallTexture } from './scenery.js';
+import { buildScenery, wallTexture, windowFrames } from './scenery.js';
 import { RaceTrack, TRACK_RECT } from './racetrack.js';
 
 // Small seeded RNG so the world looks the same every time.
@@ -13,38 +15,6 @@ function rng(seed) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function grassTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 512;
-  const g = c.getContext('2d');
-  g.fillStyle = '#649251';
-  g.fillRect(0, 0, 512, 512);
-  g.fillStyle = '#cee58019';
-  g.fillRect(0, 0, 256, 512);
-  const r = rng(7);
-  for (let i = 0; i < 9000; i++) {
-    const v = 70 + Math.floor(r() * 60);
-    g.fillStyle = `rgba(${v - 20},${v + 50},${v - 30},${0.25 + r() * 0.3})`;
-    g.fillRect(r() * 512, r() * 512, 2 + r() * 3, 2 + r() * 3);
-  }
-  // Small grass blades provide close-range optical flow.
-  for(let i=0;i<2600;i++){
-    const x=r()*512,y=r()*512;
-    g.strokeStyle=i%2?'#374e313d':'#b4c9784a';
-    g.beginPath();g.moveTo(x,y);g.lineTo(x+6*r()-3,y-1-r()*6);g.stroke();
-  }
-  // faint grid helps judge speed and height
-  g.strokeStyle = 'rgba(255,255,255,0.10)';
-  g.lineWidth = 3;
-  g.strokeRect(0, 0, 512, 512);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(100, 100);
-  t.anisotropy = 8;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
 }
 
 function padTexture() {
@@ -123,6 +93,12 @@ export const TRAINING = {
   courseS: { x0: 42, x1: 102, z0: -190, z1: -162 },
 };
 
+// light-space axes, matching DirectionalLight's own shadow camera
+const sunRight = new THREE.Vector3(0, 1, 0).cross(SUN).normalize();
+const sunUp = new THREE.Vector3().crossVectors(SUN, sunRight).normalize();
+const look = new THREE.Vector3();
+const target = new THREE.Vector3();
+
 export class World {
   constructor(scene) {
     this.scene = scene;
@@ -150,31 +126,29 @@ export class World {
 
   _build() {
     const s = this.scene;
-    s.background = new THREE.Color('#a8cdf0');
-    s.fog = new THREE.Fog('#c9dcee', 90, 520);
+    s.background = HAZE.clone();
+    s.fog = new THREE.FogExp2(HAZE, 0.0021);
 
-    const hemi = new THREE.HemisphereLight('#dbeeff', '#839477', 1.28);
+    // strong warm sun against weak blue sky light: the contrast between lit
+    // and shaded sides is what makes shapes read as solid
+    const hemi = new THREE.HemisphereLight('#a9c8f5', '#5f6b3a', 1.25);
     s.add(hemi);
-    const sun = new THREE.DirectionalLight('#fff4dd', 2.05);
-    sun.position.set(60, 120, 40);
+    const sun = new THREE.DirectionalLight('#ffe9c8', 4.3);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    const sc = sun.shadow.camera;
-    sc.left = sc.bottom = -70;
-    sc.right = sc.top = 70;
-    sc.near = 1;
-    sc.far = 400;
     s.add(sun, sun.target);
     this.sun = sun;
+    this.setShadows(2048, 70);
 
     // Ground
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(800, 800),
-      new THREE.MeshLambertMaterial({ map: grassTexture() })
+      surface(new THREE.MeshLambertMaterial(), 'ground')
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
+    ground.userData.noBake = true;
     s.add(ground);
+    this.grass = new Grass(s);
 
     // Launch pad
     const pad = new THREE.Mesh(
@@ -277,13 +251,14 @@ export class World {
   _buildTrees() {
     const r = rng(42);
     const trunkGeo = new THREE.CylinderGeometry(0.15, 0.25, 1, 6);
-    const crownGeo = pineGeometry();
-    const trunkMat = new THREE.MeshLambertMaterial({ color: '#6b4a2b' });
-    const crownMat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+    const crownGeo = pineCrown();
+    const trunkMat = new THREE.MeshLambertMaterial({ color: '#6e5846' });
+    trunkMat.userData.surface = 'bark';
+    const crownMat = pineMaterial();
     const N = 380;
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, N);
     const crowns = new THREE.InstancedMesh(crownGeo, crownMat, N);
-    trunks.castShadow = crowns.castShadow = true;
+    trunks.castShadow = crowns.castShadow = trunks.receiveShadow = crowns.receiveShadow = true;
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const color = new THREE.Color();
@@ -303,7 +278,7 @@ export class World {
       trunks.setMatrixAt(n, m);
       m.compose(new THREE.Vector3(x, trunkH + crownH / 2, z), q, new THREE.Vector3(crownR, crownH, crownR));
       crowns.setMatrixAt(n, m);
-      color.setHSL(0.24 + r() * 0.17, 0.52, 0.064 + r() * 0.095);
+      color.setHSL(0.23 + r() * 0.13, 0.42, 0.2 + r() * 0.12);
       crowns.setColorAt(n, color);
       this.cylinders.push({ x, z, r: 0.25, y0: 0, y1: trunkH });
       // crown as a stack of shrinking cylinders (approximates the cone)
@@ -334,8 +309,10 @@ export class World {
       b.position.set(x, h / 2, z);
       b.castShadow = b.receiveShadow = true;
       this.scene.add(b);
+      windowFrames(this.scene, w, h, d, x, z, 0);
       const rf = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.4, d + 0.4), roof);
       rf.position.set(x, h + 0.2, z);
+      rf.castShadow = rf.receiveShadow = true;
       this.scene.add(rf);
       this.boxes.push({ min: new THREE.Vector3(x - w / 2 - 0.2, 0, z - d / 2 - 0.2), max: new THREE.Vector3(x + w / 2 + 0.2, h + 0.4, z + d / 2 + 0.2) });
       this.zones.push({ x, z, r: Math.max(w, d) * 0.75 + 2 });
@@ -365,9 +342,38 @@ export class World {
 
   update(dt, t, cam) {
     this._updateScenery(dt, t, cam);
-    // keep the shadow area centred on the camera
-    this.sun.target.position.set(cam.position.x, 0, cam.position.z);
-    this.sun.position.set(cam.position.x + 60, 120, cam.position.z + 40);
+    // Live shadows cover the area ahead of the camera. Move in whole texels,
+    // otherwise shadow edges crawl while flying.
+    const { size, reach } = this.shadow;
+    cam.getWorldDirection(look);
+    const flat = Math.hypot(look.x, look.z) || 1;
+    const ahead = (reach * 0.62 * Math.min(1, flat * 1.4)) / flat;
+    const at = target.set(cam.position.x + look.x * ahead, 0, cam.position.z + look.z * ahead);
+    const texel = (reach * 2) / size;
+    const u = Math.round(at.dot(sunRight) / texel) * texel;
+    const v = Math.round(at.dot(sunUp) / texel) * texel;
+    at.copy(sunRight).multiplyScalar(u).addScaledVector(sunUp, v);
+    this.sun.target.position.copy(at);
+    this.sun.position.copy(at).addScaledVector(SUN, 220);
+    // centre of that area on the ground, for the hand-over to baked shadows
+    const drop = at.y / SUN.y;
+    shared.uShadowAt.value.set(at.x - SUN.x * drop, at.z - SUN.z * drop, reach);
+  }
+
+  setShadows(size, reach) {
+    this.shadow = { size, reach };
+    const { shadow } = this.sun;
+    shadow.mapSize.set(size, size);
+    const c = shadow.camera;
+    c.left = c.bottom = -reach;
+    c.right = c.top = reach;
+    c.near = 1;
+    c.far = 440;
+    c.updateProjectionMatrix();
+    shadow.normalBias = 0.05 + (reach * 0.9) / size;
+    shadow.bias = -0.0002;
+    shadow.map?.dispose();
+    shadow.map = null;
   }
 
   _buildHoverTarget() {

@@ -2,6 +2,7 @@
 // follow / chase shots. The cars run on simulation time (step() is called
 // from the physics loop), so they stop when the game pauses.
 import * as THREE from '../vendor/three.module.js';
+import { profile } from './scenery.js';
 
 // centreline of the closed loop (x, z), driven in this order
 export const TRACK_POINTS = [
@@ -85,24 +86,52 @@ function ribbon(samples, a, b, mat, y = 0.02, uvScale = 1, closed = true) {
   return m;
 }
 
+let shapes;
 function raceCar(body, accent, number) {
   const g = new THREE.Group();
   const paint = new THREE.MeshPhongMaterial({ color: body, shininess: 80 });
   const dark = new THREE.MeshLambertMaterial({ color: '#16181c' });
   const trim = new THREE.MeshLambertMaterial({ color: accent });
-  // car points along local -Z
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.45, 4.4), paint);
-  chassis.position.y = 0.45;
-  g.add(chassis);
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, 1.0), paint);
-  nose.position.set(0, 0.38, -2.5);
-  g.add(nose);
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.5, 1.7), new THREE.MeshPhongMaterial({ color: '#20262e', shininess: 120 }));
-  cabin.position.set(0, 0.92, 0.2);
-  g.add(cabin);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.02, 4.42), trim);
-  stripe.position.set(0, 0.685, 0);
+  // car points along local -Z; bodywork is extruded from side profiles
+  // (drawn nose towards +x, then turned)
+  shapes ??= {
+    hull: profile([[-2.2, 0.22], [2.75, 0.18], [2.95, 0.26], [2.9, 0.36], [1.9, 0.58], [0.9, 0.66], [-2.2, 0.68]], 1.3, 0.07),
+    side: profile([[-1.0, 0.16], [0.95, 0.16], [0.95, 0.4], [0.6, 0.6], [-1.0, 0.64]], 1.95, 0.08),
+    arch: profile([[-0.52, 0.42], [-0.44, 0.7], [-0.2, 0.84], [0.2, 0.84], [0.44, 0.68], [0.54, 0.42], [0.42, 0.42], [0.3, 0.68], [-0.3, 0.72], [-0.42, 0.42]], 0.4, 0.03),
+    glass: profile([[1.05, 0.66], [0.3, 1.1], [-0.65, 1.1], [-1.35, 0.68]], 1.28, 0.1),
+    top: profile([[0.28, 1.12], [0.2, 1.17], [-0.6, 1.17], [-0.68, 1.12]], 1.16, 0.05),
+    splitter: profile([[2.4, 0.1], [3.0, 0.1], [3.0, 0.15], [2.4, 0.15]], 1.9, 0.02),
+  };
+  const part = (geo, mat, x = 0, y = 0, z = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.rotation.y = Math.PI / 2;
+    m.position.set(x, y, z);
+    g.add(m);
+  };
+  part(shapes.hull, paint);
+  part(shapes.side, paint);
+  part(shapes.glass, new THREE.MeshPhongMaterial({ color: '#0f151c', shininess: 160, specular: '#9fb6cc' }));
+  part(shapes.top, paint);
+  part(shapes.splitter, dark);
+  for (const [x, z] of [[0.82, -1.45], [-0.82, -1.45], [0.82, 1.45], [-0.82, 1.45]]) part(shapes.arch, paint, x, 0, z);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 1.0), trim);
+  stripe.position.set(0, 0.755, 1.75);
   g.add(stripe);
+  // tail: dark panel with two lamps, exhaust diffuser; headlights in front
+  const lamp = (color, glow, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.09, 0.04), new THREE.MeshLambertMaterial({ color, emissive: glow }));
+    m.position.set(x, y, z);
+    g.add(m);
+  };
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.18, 0.04), dark);
+  panel.position.set(0, 0.55, 2.265);
+  const diffuser = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.16, 0.3), dark);
+  diffuser.position.set(0, 0.2, 2.2);
+  g.add(panel, diffuser);
+  for (const x of [-0.4, 0.4]) {
+    lamp('#d0161e', '#5a0508', x, 0.55, 2.285);
+    lamp('#f6f7f2', '#66645a', x, 0.44, -2.8);
+  }
   const wing = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.08, 0.5), trim);
   wing.position.set(0, 1.15, 2.05);
   g.add(wing);
@@ -127,7 +156,7 @@ function raceCar(body, accent, number) {
   const tex = new THREE.CanvasTexture(c);
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.8), new THREE.MeshBasicMaterial({ map: tex }));
   plate.rotation.x = -Math.PI / 2;
-  plate.position.set(0, 1.175, 0.2);
+  plate.position.set(0, 1.235, 0.2);
   g.add(plate);
   const wheels = [];
   const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.34, 14);
@@ -199,12 +228,14 @@ export class RaceTrack {
     const tex = asphaltTexture();
     tex.repeat.set(1, 1);
     const tarmac = flat('#ffffff', 3, { map: tex });
+    tarmac.userData.surface = 'asphalt';
     scene.add(ribbon(this.samples, -WIDTH / 2, WIDTH / 2, tarmac, 0.03, 6));
     // run-off gravel and grass verge
     scene.add(ribbon(this.samples, -WIDTH / 2 - 3, -WIDTH / 2, flat('#b9a77f', 2), 0.025));
     scene.add(ribbon(this.samples, WIDTH / 2, WIDTH / 2 + 3, flat('#b9a77f', 2), 0.025));
     // white edge lines
     const white = flat('#f2f2ee', 4);
+    white.userData.surface = 'asphalt';
     scene.add(ribbon(this.samples, -WIDTH / 2 + 0.25, -WIDTH / 2 + 0.45, white, 0.035));
     scene.add(ribbon(this.samples, WIDTH / 2 - 0.45, WIDTH / 2 - 0.25, white, 0.035));
     // red / white kerbs along both edges of every corner: continuous striped
@@ -221,6 +252,7 @@ export class RaceTrack {
     stripeTex.wrapS = stripeTex.wrapT = THREE.RepeatWrapping;
     stripeTex.magFilter = THREE.NearestFilter;
     const kerbMat = flat('#ffffff', 5, { map: stripeTex });
+    kerbMat.userData.surface = 'asphalt';
     const runs = [];
     let run = null;
     for (let i = 0; i < N; i++) {
@@ -250,7 +282,7 @@ export class RaceTrack {
         cg.fillRect(i * 8, j * 8, 8, 8);
       }
     const checkTex = new THREE.CanvasTexture(check);
-    const line = new THREE.Mesh(new THREE.PlaneGeometry(WIDTH, 1.2), flat('#ffffff', 6, { map: checkTex }));
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(WIDTH, 1.2), Object.assign(flat('#ffffff', 6, { map: checkTex }), { userData: { surface: 'asphalt' } }));
     line.rotation.x = -Math.PI / 2;
     line.rotation.z = Math.atan2(sf.n.x, -sf.n.z) + Math.PI / 2;
     line.position.set(sf.p.x, 0.04, sf.p.z);
@@ -260,6 +292,7 @@ export class RaceTrack {
     // ---------- cars (only built into the scene while a race runs) ----------
     this.group = new THREE.Group();
     this.group.visible = false;
+    this.group.userData.moving = true;
     scene.add(this.group);
     const liveries = [
       ['紅車', '#d42b2b', '#ffd23f', 7],
@@ -370,16 +403,20 @@ export class RaceTrack {
     // four rising rows, just outside the gravel of the south straight
     for (let k = 0; k < 4; k++) box(-20, -112.4 - k * 0.8, 30, 0.5 + k * 0.5, 0.8, seat, 0);
     const crowdColors = ['#e53935', '#fdd835', '#1e88e5', '#43a047', '#fb8c00', '#ffffff'];
-    const people = new THREE.InstancedMesh(new THREE.BoxGeometry(0.45, 0.7, 0.35), new THREE.MeshLambertMaterial(), 60);
+    const people = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.17, 0.23, 0.7, 8), new THREE.MeshLambertMaterial(), 60);
+    const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 10, 8), new THREE.MeshLambertMaterial({ color: '#d9ad88' }), 60);
     const m4 = new THREE.Matrix4();
     const col = new THREE.Color();
     for (let i = 0; i < 60; i++) {
       const row = Math.floor(i / 30);
       m4.makeTranslation(-34 + (i % 30) * 0.95, 1.85 + row * 0.5, -114.0 - row * 0.8);
       people.setMatrixAt(i, m4);
+      m4.elements[13] += 0.5;
+      heads.setMatrixAt(i, m4);
       people.setColorAt(i, col.set(crowdColors[(i * 7) % crowdColors.length]));
     }
-    scene.add(people);
+    people.castShadow = heads.castShadow = true;
+    scene.add(people, heads);
     // flags in the infield, behind the pit garage
     for (let k = 0; k < 5; k++) {
       const x = -30 + k * 11;

@@ -35,7 +35,8 @@ export class Trail {
       const dx = p.x - this.pos[i], dy = p.y - this.pos[i + 1], dz = p.z - this.pos[i + 2];
       if (dx * dx + dy * dy + dz * dz < 0.09) return; // under 30 cm: skip
     }
-    if (this.n >= MAX) {
+    const whole = this.n >= MAX;
+    if (whole) {
       // drop the oldest half
       const keep = MAX / 2;
       this.pos.copyWithin(0, (MAX - keep) * 3);
@@ -55,7 +56,12 @@ export class Trail {
     this.col[i + 2] = this.c.b;
     this.times[this.n] = t;
     this.n++;
-    this._dirty();
+    const g = this.line.geometry;
+    g.setDrawRange(0, this.n);
+    for (const a of [g.attributes.position, g.attributes.color]) {
+      if (!whole) a.addUpdateRange(i, 3); // send only the new point
+      a.needsUpdate = true;
+    }
   }
 
   markCrash(p) {
@@ -86,7 +92,9 @@ export class Trail {
   _dirty() {
     const g = this.line.geometry;
     g.setDrawRange(0, this.n);
-    g.attributes.position.needsUpdate = true;
-    g.attributes.color.needsUpdate = true;
+    for (const a of [g.attributes.position, g.attributes.color]) {
+      a.clearUpdateRanges();
+      a.needsUpdate = true;
+    }
   }
 }

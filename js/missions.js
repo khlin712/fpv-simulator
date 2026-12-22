@@ -1,3 +1,4 @@
+import { carBody } from './scenery.js';
 import { GateGuide, gateSide, wrongWay } from './gateguide.js';
 import { noseCheck, noseStart, noseTargets } from './observer.js';
 import { Controls, zero } from './controls.js';
@@ -678,17 +679,15 @@ export class OrbitShot extends Mission {
     const { x, z } = TRAINING.orbit;
     this.center = new THREE.Vector3(x, 0.8, z);
     const car = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(4.2, 0.9, 1.8),
-      new THREE.MeshPhongMaterial({ color: '#d64541', shininess: 70 }),
-    );
-    body.position.y = 0.75;
-    const cabin = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 0.75, 1.6),
-      new THREE.MeshPhongMaterial({ color: '#25303b', shininess: 90 }),
-    );
-    cabin.position.set(-0.2, 1.55, 0);
-    car.add(body, cabin);
+    carBody(car, new THREE.MeshPhongMaterial({ color: '#d64541', shininess: 70 }));
+    const wheel = new THREE.CylinderGeometry(0.35, 0.35, 0.3, 16);
+    const rubber = new THREE.MeshLambertMaterial({ color: '#111' });
+    for (const [wx, wz] of [[1.3, 0.8], [-1.3, 0.8], [1.3, -0.8], [-1.3, -0.8]]) {
+      const w = new THREE.Mesh(wheel, rubber);
+      w.rotation.x = Math.PI / 2;
+      w.position.set(wx, 0.35, wz);
+      car.add(w);
+    }
     car.position.set(x, 0, z);
     car.rotation.y = 0.5;
     car.traverse((o) => {

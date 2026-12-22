@@ -1,12 +1,15 @@
 import * as THREE from '../vendor/three.module.js';
 import { Controls, optics, zero } from './controls.js';
 import { Drone } from './physics.js';
+import { Pipeline } from './pipeline.js';
 
 // Keep the HUD live. Buffer the rendered scene (including moving objects),
 // never the physics clock. Limit GPU use on high-DPI screens.
 export class Video {
   constructor(renderer, s, fpv, chase) {
     this.renderer = renderer;
+    this.pipe = new Pipeline(renderer);
+    this.budget = 3000000; // most pixels to render (set by the quality level)
     this.s = s;
     this.fpv = fpv;
     this.chase = chase;
@@ -41,7 +44,6 @@ export class Video {
     const aspect = h.aspect === 'wide' ? 16 / 9 : h.aspect === 'classic' ? 4 / 3 : innerWidth / innerHeight;
     this.w = Math.round(Math.min(innerWidth, innerHeight * aspect));
     this.h = Math.round(this.w / aspect);
-    this.renderer.setSize(this.w, this.h);
     this.fpv.fov = optics(this.s.fov, h.axis, aspect).vertical;
     for (const c of [this.fpv, this.chase]) {
       c.aspect = aspect;
@@ -50,25 +52,30 @@ export class Video {
     const pixels = THREE.MathUtils.clamp(
       16000000 / (3 + Math.ceil(((h.video + h.jitter) * (h.fps || 120)) / 1000)),
       250000,
-      3000000,
+      this.budget,
     );
-    const scale = Math.min(this.renderer.getPixelRatio(), Math.sqrt(pixels / (this.w * this.h)));
+    const scale = Math.min(devicePixelRatio, 2, Math.sqrt(pixels / (this.w * this.h)));
     this.width = Math.round(this.w * scale);
     this.height = Math.round(this.h * scale);
+    // The canvas has the same size as the picture; the browser enlarges it.
+    // A full-size canvas would run the last pass on pixels nobody rendered.
+    this.renderer.setPixelRatio(scale);
+    this.renderer.setSize(this.w, this.h);
+    this.pipe.resize(this.width, this.height);
   }
   draw(scene, cam, now) {
     const r = this.renderer,
       h = this.s.handling;
     // The pilot sees the aircraft directly, outside the simulated video link.
     if (this.s.view === 'ground') {
-      r.render(scene, cam);
+      this.pipe.render(scene, cam);
       return true;
     }
     const interval = h.fps ? 1000 / h.fps : 0;
     const capture = now >= this.next - 0.5;
     if (capture) this.next = Math.max(now - interval * 0.5, this.next) + interval;
     if (!h.video && !h.jitter && !h.lens && h.exposure === 1) {
-      if (capture) r.render(scene, cam);
+      if (capture) this.pipe.render(scene, cam);
       return capture;
     }
     if (capture) {
@@ -79,9 +86,7 @@ export class Video {
         now + Math.max(0, h.video + h.jitter * Math.sin(now * 0.011)),
         this.queue.at(-1)?.due || 0,
       );
-      r.setRenderTarget(frame);
-      r.render(scene, cam);
-      r.setRenderTarget(null);
+      this.pipe.render(scene, cam, frame);
       this.queue.push(frame);
     }
     let ready = null;

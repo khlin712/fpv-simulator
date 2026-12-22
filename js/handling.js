@@ -52,7 +52,7 @@ export const defaults = {
   gSpeed: 60, // gimbal tilt speed at full wheel, °/s
   gSmooth: 95, // gimbal smoothing, ms
   gFollow: 40, // how quickly the camera follows the drone's yaw, ms
-  compensation: 40, // max roll the gimbal can cancel, degrees (estimate; covers S-mode 40° tilt)
+  compensation: 60, // max roll the stabiliser can cancel, degrees (estimate; covers every GPS-mode tilt)
   lens: 0, // barrel (-) / pincushion (+) distortion
   axis: 'diagonal', // which angle the FOV slider means
   aspect: 'auto',

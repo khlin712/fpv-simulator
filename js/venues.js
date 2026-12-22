@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
-import { wallTexture } from './scenery.js';
+import { wallTexture, watery, windowFrames } from './scenery.js';
+import { leafCrown, pineCrown, rockGeometry, tintedLeaf } from './foliage.js';
 
 // Themed scenery around the training courses. Everything solid registers a
 // collider on the world. Each venue gets the course's flight path and never
@@ -8,6 +9,15 @@ import { wallTexture } from './scenery.js';
 const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
 export const flatMat = (color, layer) =>
   mat(color, { polygonOffset: true, polygonOffsetFactor: -2 * layer, polygonOffsetUnits: -4 * layer });
+
+const kind = (material, name) => {
+  material.userData.surface = name;
+  return material;
+};
+// shared shapes, made on first use
+const made = {};
+const crown = (name) => (made[name] ??= name === 'pine' ? pineCrown() : leafCrown(name === 'round0' ? 96 : 104, name === 'round0' ? 3 : 12));
+const boulder = (i) => (made['rock' + (i % 4)] ??= rockGeometry(2 + (i % 4), 13));
 
 function rand(seed) {
   let s = seed >>> 0;
@@ -79,7 +89,7 @@ class Venue {
     return m;
   }
   post(x, z, h, r, color, solid = true) {
-    const m = this.add(new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 8), mat(color)));
+    const m = this.add(new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 12), typeof color === 'string' ? mat(color) : color));
     m.position.set(x, h / 2, z);
     if (solid) this.world.cylinders.push({ x, z, r, y0: 0, y1: h });
     return m;
@@ -191,23 +201,28 @@ class Venue {
     cone.castShadow = true;
     this.scene.add(cone);
   }
-  // Collider for a round mass (scaled sphere): horizontal radius R, centre
-  // height cy, vertical half-height hy, as a stack of short cylinders that
-  // follow the outline (each slice uses its widest radius).
-  roundCollider(x, z, R, cy, hy, slices = 10) {
+  // Collider that follows a boulder's real outline: a stack of cylinders, each
+  // as wide as the rock is at that height.
+  rockCollider(geometry, x, z, w, cy, h, slices = 12) {
+    const pos = geometry.attributes.position;
+    const wide = new Array(slices).fill(0);
+    for (let i = 0; i < pos.count; i++) {
+      const k = Math.min(slices - 1, Math.floor(((pos.getY(i) + 1) / 2) * slices));
+      wide[k] = Math.max(wide[k], Math.hypot(pos.getX(i), pos.getZ(i)));
+    }
     for (let k = 0; k < slices; k++) {
-      const y0 = cy - hy + (2 * hy * k) / slices;
-      const y1 = y0 + (2 * hy) / slices;
-      const near = Math.min(Math.abs(y0 - cy), Math.abs(y1 - cy)) / hy;
-      const r = R * Math.sqrt(Math.max(0, 1 - near * near));
-      if (y1 > 0 && r > 0.05) this.world.cylinders.push({ x, z, r, y0: Math.max(0, y0), y1 });
+      const y0 = cy - h + (2 * h * k) / slices;
+      const y1 = y0 + (2 * h) / slices;
+      if (y1 > 0 && wide[k] > 0.02) this.world.cylinders.push({ x, z, r: wide[k] * w * 0.97, y0: Math.max(0, y0), y1 });
     }
   }
   pine(x, z, h) {
     if (!this.free(x, z, h * 0.22)) return false;
-    this.post(x, z, h * 0.35, h * 0.035, '#6b4a2b');
-    const crown = this.add(new THREE.Mesh(new THREE.ConeGeometry(h * 0.2, h * 0.75, 8), mat('#2f5d34', { flatShading: true })));
-    crown.position.set(x, h * 0.6, z);
+    this.post(x, z, h * 0.35, h * 0.035, kind(mat('#6b4a2b'), 'bark'));
+    const top = this.add(new THREE.Mesh(crown('pine'), tintedLeaf('pine', '#5d8a50')));
+    top.scale.set(h * 0.2, h * 0.75, h * 0.2);
+    top.rotation.y = x * 7;
+    top.position.set(x, h * 0.6, z);
     for (let k = 0; k < 4; k++) {
       const y0 = h * (0.225 + 0.1875 * k);
       this.world.cylinders.push({ x, z, r: h * 0.2 * (1 - k / 4), y0, y1: y0 + h * 0.1875 });
@@ -216,9 +231,11 @@ class Venue {
   }
   roundTree(x, z, h, color = '#4c8a3a') {
     if (!this.free(x, z, h * 0.3)) return false;
-    this.post(x, z, h * 0.5, 0.15, '#6b4a2b');
-    const crown = this.add(new THREE.Mesh(new THREE.IcosahedronGeometry(h * 0.28, 1), mat(color, { flatShading: true })));
-    crown.position.set(x, h * 0.68, z);
+    this.post(x, z, h * 0.5, 0.15, kind(mat('#6b4a2b'), 'bark'));
+    const top = this.add(new THREE.Mesh(crown(Math.round(x + z) % 2 ? 'round1' : 'round0'), tintedLeaf('leaf', color)));
+    top.scale.setScalar(h * 0.28);
+    top.rotation.y = x * 7;
+    top.position.set(x, h * 0.68, z);
     this.world.spheres.push({ x, y: h * 0.68, z, r: h * 0.27 });
     return true;
   }
@@ -236,19 +253,21 @@ export function canyonVenue(world, gates, start) {
   for (let z = -46; z <= 44; z += 2) creek.push(new THREE.Vector3(-150 + Math.sin(z / 9) * 7, 0.02, z));
   const tube = new THREE.Mesh(
     new THREE.TubeGeometry(new THREE.CatmullRomCurve3(creek), 80, 0.9, 6),
-    new THREE.MeshPhongMaterial({
-      color: '#4d8fc0',
-      shininess: 80,
-      polygonOffset: true,
-      polygonOffsetFactor: -6,
-      polygonOffsetUnits: -12,
-    }),
+    watery(
+      new THREE.MeshPhongMaterial({
+        color: '#3f6f78',
+        polygonOffset: true,
+        polygonOffsetFactor: -6,
+        polygonOffsetUnits: -12,
+      }),
+    ),
   );
   tube.scale.y = 0.05;
   tube.position.y = 0.01;
   v.scene.add(tube);
   // cliffs: big rock masses along both valley walls
-  const rockMat = mat('#9a8b72', { flatShading: true });
+  const rockMat = kind(mat('#b39c78'), 'rock');
+  let rocks = 0;
   const cliffs = [];
   for (let z = -54; z <= 52; z += 7) {
     cliffs.push([-184 + r() * 4, z]);
@@ -262,13 +281,13 @@ export function canyonVenue(world, gates, start) {
     const w = 3 + r() * 5;
     const h = 4 + r() * 12;
     if (Math.hypot(x, z) > 186 || !v.free(x, z, w * 1.15)) continue;
-    const rock = v.add(new THREE.Mesh(new THREE.DodecahedronGeometry(1, 1), rockMat));
+    const shape = boulder(rocks++);
+    const rock = v.add(new THREE.Mesh(shape, rockMat));
     const wz = w; // round footprint so the collider can follow the surface
     rock.scale.set(w, h, wz);
     rock.rotation.y = r() * 6;
     rock.position.set(x, h * 0.45, z);
-    // the mesh's corners reach radius 1 (scaled); its faces sit at ~0.93
-    v.roundCollider(x, z, Math.max(w, wz) * 0.97, h * 0.45, h * 0.97);
+    v.rockCollider(shape, x, z, w, h * 0.45, h);
   }
   // boulders and pines on the slopes
   for (let k = 0; k < 40; k++) {
@@ -277,7 +296,9 @@ export function canyonVenue(world, gates, start) {
     if (r() < 0.6) v.pine(x, z, 6 + r() * 6);
     else if (v.free(x, z, 1.5)) {
       const s = 0.6 + r() * 1.2;
-      const b = v.add(new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), rockMat));
+      const b = v.add(new THREE.Mesh(boulder(rocks++), rockMat));
+      b.scale.setScalar(s);
+      b.rotation.y = x * 5;
       b.position.set(x, s * 0.5, z);
       v.world.spheres.push({ x, y: s * 0.5, z, r: s * 0.95 });
     }
@@ -298,7 +319,7 @@ export function canyonVenue(world, gates, start) {
 export function yardVenue(world, gates) {
   const v = new Venue(world, pathOf(gates), { clear: 4.5 });
   const r = rand(23);
-  v.ground(152, -7, 60, 102, '#8f9297', 0.006); // concrete yard
+  kind(v.ground(152, -7, 60, 102, '#8f9297', 0.006).material, 'asphalt'); // concrete yard
   // painted lane lines
   for (let z = -56; z <= 42; z += 6) v.ground(124, z, 0.2, 3, '#f2d14b', 0.011);
   const wx = 178.5;
@@ -306,11 +327,12 @@ export function yardVenue(world, gates) {
   if (v.freeRect(wx, wz, 7, 14)) {
     const shed = v.box(wx, 0, wz, 7, 7, 14, '#b9bfc6');
     shed.material = new THREE.MeshLambertMaterial({ map: wallTexture('#b9bfc6') });
+    windowFrames(v.scene, 7, 7, 14, wx, wz, 0);
     v.box(wx, 7, wz, 7.4, 0.4, 14.4, '#5a6068');
     v.box(wx - 3.55, 0, wz + 2, 0.05, 4.5, 4, '#3e444b', false);
   }
   // containers: 6.1 × 2.6 × 2.4, stacked 1–3 high, axis-aligned
-  const colors = ['#c0392b', '#2e6fb7', '#e2a22b', '#2f8f5b', '#8e8e8e', '#d35400', '#5d4b8a'];
+  const colors = ['#c0392b', '#2e6fb7', '#e2a22b', '#2f8f5b', '#8e8e8e', '#d35400', '#5d4b8a'].map((c) => kind(mat(c), 'corrugated'));
   const spots = [];
   for (let k = 0; k < 400; k++) spots.push([123 + r() * 58, -57 + r() * 100, r() < 0.5]);
   let stacks = 0;
@@ -418,7 +440,7 @@ export function avenueVenue(world, z0, xStart, xEnd) {
   v.ground(0, z0, 64, 7, '#c9b48a', 0.006); // gravel avenue
   for (const side of [-1, 1]) {
     // trimmed hedge
-    v.box(0, 0, z0 + side * 5, 56, 1.1, 0.9, '#3d6e34');
+    v.box(0, 0, z0 + side * 5, 56, 1.1, 0.9, kind(mat('#4f8040'), 'hedge'));
     // tree rows
     for (let x = -26; x <= 26; x += 6.5) v.roundTree(x + r() * 0.6, z0 + side * 7.5, 7 + r() * 2, r() < 0.5 ? '#4c8a3a' : '#5a9640');
     // lamp posts between the trees
@@ -442,7 +464,7 @@ export function avenueVenue(world, z0, xStart, xEnd) {
   // a fountain at the far end
   const fx = xEnd - 14;
   v.post(fx, z0, 0.6, 2.2, '#cfcac0');
-  const pool = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 0.05, 24), new THREE.MeshPhongMaterial({ color: '#5aa0d0', shininess: 90 }));
+  const pool = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 0.05, 24), watery(new THREE.MeshPhongMaterial({ color: '#3f7f92' })));
   pool.position.set(fx, 0.62, z0);
   v.scene.add(pool);
   v.post(fx, z0, 1.8, 0.25, '#e0dbd0');

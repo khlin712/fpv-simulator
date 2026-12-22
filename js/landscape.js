@@ -1,114 +1,122 @@
 import * as THREE from '../vendor/three.module.js';
+import { SUN, shared } from './surfaces.js';
+
+export const HAZE = new THREE.Color('#b3cade'); // horizon colour, also the fog
 
 export function skyline(scene) {
-  const pixels = new Uint8Array(128 * 128);
-  let seed = 731;
-  for (let i = 0; i < pixels.length; i++) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    pixels[i] = seed >>> 24;
-  }
-  const noise = new THREE.DataTexture(pixels, 128, 128, THREE.RedFormat);
-  noise.wrapS = noise.wrapT = THREE.RepeatWrapping;
-  noise.minFilter = noise.magFilter = THREE.LinearFilter;
-  noise.needsUpdate = true;
-  const time = { value: 0 };
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(1000, 32, 16),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
-      uniforms: { cloud: { value: noise }, time },
+      uniforms: { uNoise: shared.uNoise, time: shared.uTime, sun: { value: SUN }, haze: { value: HAZE } },
       vertexShader:
         'varying vec3 dir; void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader: `varying vec3 dir;
-    uniform sampler2D cloud;
-    uniform float time;
+    uniform sampler2D uNoise; uniform float time; uniform vec3 sun, haze;
+    float cover(vec2 p){
+      return texture2D(uNoise,p).r*.62+texture2D(uNoise,p*3.1+.2).g*.28+texture2D(uNoise,p*9.7+.6).b*.10;
+    }
     void main(){
       vec3 d=normalize(dir);
       float h=max(d.y,0.);
-      vec3 c=mix(vec3(.96,.94,.87),vec3(.51,.78,.94),smoothstep(.01,.36,h));
-      c=mix(c,vec3(.13,.42,.74),smoothstep(.25,1.,h));
-      vec2 p=d.xz/(h+.08)*.044+vec2(time*.00036,0.);
-      float n=texture2D(cloud,p).r*.52+texture2D(cloud,p*2.07).r*.26+
-              texture2D(cloud,p*4.23).r*.14+texture2D(cloud,p*8.39).r*.08;
-      c=mix(c,mix(vec3(.84,.89,.95),vec3(1.),smoothstep(.54,.74,n)),smoothstep(.51,.71,n)*smoothstep(.08,.35,h));
-      float s=max(0.,dot(d,normalize(vec3(60.,120.,40.))));
-      c+=vec3(1.,.91,.69)*(.27*pow(s,14.)+.46*pow(s,220.)+smoothstep(.9993,.9996,s));
+      float s=max(0.,dot(d,sun));
+      vec3 c=mix(haze,vec3(.16,.36,.70),smoothstep(0.,.42,h));
+      c=mix(c,vec3(.045,.15,.42),smoothstep(.28,1.,h));
+      c+=vec3(1.,.72,.42)*(.20*pow(s,6.)+.35*pow(s,60.));
+      vec2 p=d.xz/(h+.12)*.075+vec2(time*.0011,time*.0004);
+      float n=cover(p), m=cover(p+normalize(sun.xz)*.022);
+      float a=smoothstep(.50,.68,n)*smoothstep(.03,.22,h);
+      // clouds are bright towards the sun and grey-blue on the far side
+      vec3 cl=mix(vec3(.46,.53,.64),vec3(1.25,1.18,1.06),smoothstep(-.05,.09,n-m+.02));
+      cl=mix(cl,vec3(.40,.46,.56),smoothstep(.66,.92,n)*.6)+vec3(.5,.36,.2)*pow(s,10.);
+      c=mix(c,cl,a*.94);
+      c+=vec3(9.,8.,6.)*smoothstep(.9992,.9996,s)*(1.-a*.9);
       gl_FragColor=vec4(c,1.);
     }`,
     }),
   );
   sky.renderOrder = -1;
+  sky.userData.noBake = true;
   scene.add(sky);
-  // Three continuous ridgelines outside the flight boundary.
-  for (let layer = 0; layer < 3; layer++) {
-    const points = [],
-      colors = [],
-      indices = [],
-      N = 320;
-    for (let j = 0; j <= 9; j++) {
-      for (let i = 0; i < N; i++) {
-        const a = (i * Math.PI * 2) / N,
-          t = j / 9,
-          b = a + layer * 4 + t * 0.065;
-        const r = 214 + layer * 79 + t * (88 + layer * 43) + 10 * Math.sin(b * 9);
-        const peak =
-          (27 + layer * 38) *
-          (1 +
-            0.24 * Math.sin(6 * b) +
-            0.19 * Math.cos(13 * b) +
-            0.09 * Math.sin(31 * b) +
-            0.055 * Math.cos(76 * b));
-        const y = t * peak - 5 + Math.sin(41 * a + j) * t * 4;
-        points.push(r * Math.cos(a), y, r * Math.sin(a));
-        const color = new THREE.Color(['#416d63', '#68889a', '#91a7c0'][layer]);
-        color.lerp(
-          new THREE.Color('#f9fbff'),
-          THREE.MathUtils.smoothstep(y + 10 * Math.sin(a * 45), 79, 105),
-        );
-        colors.push(...color.toArray());
-        const k = j * N + i,
-          l = j * N + ((i + 1) % N);
-        if (j) indices.push(k - N, l - N, k, l - N, l, k);
+
+  // One continuous range outside the flight boundary: wooded foothills that
+  // climb to bare rock and snow, shaded per pixel and fading into the haze.
+  const A = 560;
+  const B = 44;
+  const pts = [];
+  const idx = [];
+  const wave = (a, k, o) => Math.sin(a * k + o);
+  const ridge = (a, r) => {
+    const x = Math.cos(a) * r * 0.0105;
+    const y = Math.sin(a) * r * 0.0105;
+    let sum = 0;
+    let amp = 1;
+    let f = 1;
+    let keep = 1;
+    for (let o = 0; o < 6; o++) {
+      const v = 1 - Math.abs(Math.sin(x * f + 1.7 * Math.sin(y * f * 0.8 + o * 2.1) + o * 4.2) * Math.cos(y * f * 0.93 - 1.3 * Math.sin(x * f * 0.7 + o)));
+      sum += amp * v * v * keep;
+      keep = 0.35 + 0.65 * v;
+      amp *= 0.42;
+      f *= 1.93;
+    }
+    return sum / 1.6;
+  };
+  for (let j = 0; j < B; j++) {
+    const t = j / (B - 1);
+    const r = 256 + 520 * t ** 1.25;
+    for (let i = 0; i < A; i++) {
+      const a = (i / A) * Math.PI * 2;
+      const range = 0.78 + 0.16 * wave(a, 3, 0.6) + 0.12 * wave(a, 5, 2.2);
+      const rise = THREE.MathUtils.smoothstep(t, 0, 0.62);
+      const y = -1.5 + 9 * THREE.MathUtils.smoothstep(t, 0, 0.12) * (0.4 + ridge(a, r)) + 150 * range * rise ** 1.3 * (0.34 + 0.66 * ridge(a, r) ** 0.85);
+      pts.push(Math.cos(a) * r, y, Math.sin(a) * r);
+      if (j) {
+        const k = j * A + i;
+        const l = j * A + ((i + 1) % A);
+        idx.push(k - A, k, l - A, l - A, k, l);
       }
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    geo.setIndex(indices);
-    scene.add(
-      new THREE.Mesh(
-        geo,
-        new THREE.MeshLambertMaterial({
-          vertexColors: true,
-          flatShading: true,
-          side: THREE.DoubleSide,
-          fog: false,
-          emissive: ['#203843', '#455970', '#64798d'][layer],
-        }),
-      ),
-    );
-  }
-  return (dt, t, cam) => {
-    sky.position.copy(cam.position);
-    time.value += dt;
-  };
-}
-
-export function pineGeometry() {
-  const points = [];
-  for (let j = 0; j < 4; j++) {
-    const y = -0.5 + j * 0.18,
-      r = 1 - j * 0.22;
-    const edge = (i) => [
-      Math.cos((i * Math.PI) / 5 + j) * r,
-      y + 0.028 * (i % 2),
-      Math.sin((i * Math.PI) / 5 + j) * r,
-    ];
-    for (let i = 0; i < 10; i++) points.push(...edge(i), 0, y + 0.46, 0, ...edge(i + 1));
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  geo.setIndex(idx);
   geo.computeVertexNormals();
-  return geo;
+  const range = new THREE.Mesh(
+    geo,
+    new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      uniforms: { uNoise: shared.uNoise, sun: { value: SUN }, haze: { value: HAZE } },
+      vertexShader: `varying vec3 vP, vN; void main(){
+        vP = (modelMatrix * vec4(position, 1.)).xyz; vN = normal;
+        gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.); }`,
+      fragmentShader: `varying vec3 vP, vN; uniform sampler2D uNoise; uniform vec3 sun, haze;
+      void main(){
+        vec3 n = normalize(vN); if (n.y < 0.) n = -n;
+        float slope = n.y;
+        vec4 a = texture2D(uNoise, vP.xz * .006), b = texture2D(uNoise, vP.xz * .034), e = texture2D(uNoise, vec2(vP.y * .03, (vP.x + vP.z) * .009));
+        // crags and tree tops tilt the surface locally
+        n = normalize(n + .55 * vec3(b.g - .5, 0., b.a - .5) + .30 * vec3(a.g - .5, 0., a.a - .5));
+        float line = vP.y + 46. * (a.r - .5) + 22. * (b.g - .5);
+        vec3 wood = mix(vec3(.020,.050,.022), vec3(.050,.085,.030), b.b) * (.55 + .9 * b.r);
+        vec3 meadow = vec3(.085,.115,.035) * (.7 + .5 * b.g);
+        vec3 rock = mix(vec3(.13,.125,.125), vec3(.27,.25,.235), e.r) * (.6 + .7 * b.b);
+        vec3 c = mix(meadow, wood, smoothstep(2., 16., line));
+        c = mix(c, rock, max(smoothstep(62., 96., line), smoothstep(.62, .42, slope) * smoothstep(25., 55., line)));
+        c = mix(c, vec3(.80,.84,.90), smoothstep(98., 128., line) * smoothstep(.38, .60, slope));
+        float light = max(0., dot(n, sun));
+        vec3 lit = c * (light * vec3(1.34,1.22,1.02) + mix(vec3(.10,.12,.10), vec3(.24,.33,.46), n.y * .5 + .5));
+        float dist = length(vP - cameraPosition);
+        float air = 1. - exp(-dist * .00088 * mix(1.1, .72, smoothstep(0., 130., vP.y)));
+        gl_FragColor = vec4(mix(lit, haze, air), 1.);
+      }`,
+    }),
+  );
+  range.userData.noBake = true;
+  scene.add(range);
+  return (dt, t, cam) => {
+    sky.position.copy(cam.position);
+    shared.uTime.value += dt;
+  };
 }

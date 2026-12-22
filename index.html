@@ -293,6 +293,16 @@
       </details>
     </div>
     <div class="group">
+      <div class="glabel">畫質</div>
+      <div class="seg wide" id="qualitySeg">
+        <button data-v="auto">流暢</button>
+        <button data-v="low">低</button>
+        <button data-v="mid">中</button>
+        <button data-v="high">高</button>
+      </div>
+      <div class="note">目前：<span id="qualityNow"></span>。「流暢」以順暢為優先，電腦吃力時會自動降低解析度。「高」畫面最好，但較慢的電腦可能會卡。</div>
+    </div>
+    <div class="group">
       <div class="glabel">畫面上顯示</div>
       <div class="toggles">
         <label class="check"><input type="checkbox" id="showHud"> 儀表 HUD <kbd>H</kbd></label>
@@ -362,8 +372,8 @@
 </div>
 <script>
   // Use one revision across the local module graph, including nested imports.
-  const revision = '20261221-t5';
-  const modules = 'airframe bench capture controls display gateguide handling history input lab landscape main minimap missions observer physics racetrack rc remote-buttons remote-panel scenery sim-return trail venues world'.split(' ');
+  const revision = '20261223-a9';
+  const modules = 'airframe bench capture controls display foliage gateguide handling history input lab landscape main merge minimap missions observer physics pipeline quality racetrack rc remote-buttons remote-panel scenery sim-return surfaces trail venues world'.split(' ');
   const map = document.createElement('script');
   map.type = 'importmap';
   map.textContent = JSON.stringify({ imports: Object.fromEntries(modules.map(name => {

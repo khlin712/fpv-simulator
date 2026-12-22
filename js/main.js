@@ -16,6 +16,9 @@ import { Trail } from './trail.js';
 import { History } from './history.js';
 import { Minimap } from './minimap.js';
 import { MISSION_TYPES } from './missions.js';
+import { bakeField, surfaceAll } from './surfaces.js';
+import { mergeStill } from './merge.js';
+import { Quality } from './quality.js';
 
 const DEG = Math.PI / 180;
 const WARN_R = 230; // metres from the launch pad (courses reach ~205 m)
@@ -49,6 +52,7 @@ const DEFAULTS = {
   showMap: true,
   showSticks: true,
   brakeHint: true,
+  quality: 'auto',
 };
 const settings = Object.assign(
   structuredClone(DEFAULTS),
@@ -56,8 +60,8 @@ const settings = Object.assign(
 );
 const legacy = localStorage.getItem('neoSimSettings') && !settings.handling;
 settings.handling = { ...defaults, ...(legacy ? { axis: 'vertical' } : {}), ...settings.handling };
-// 2026-12: gimbal roll compensation default went from 35° to 40° (S mode tilts 40°)
-if (settings.handling.compensation === 35) settings.handling.compensation = defaults.compensation;
+// 2026-12: gimbal roll compensation default went from 35° to 40° to 60° (the boosted S mode tilts 55°)
+if ([35, 40].includes(settings.handling.compensation)) settings.handling.compensation = defaults.compensation;
 // 2026-12: FPV now plays the onboard engine sound; reset an old 「手機遠端」 choice once
 if (!settings.soundViewMigrated) {
   if (settings.handling.soundView === 'phone') settings.handling.soundView = 'auto';
@@ -70,7 +74,7 @@ if (!MODES[settings.mode]) settings.mode = 'N';
 const save = () => localStorage.setItem('neoSimSettings', JSON.stringify(settings));
 
 // ---------- three.js ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' }); // pipeline.js anti-aliases
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
@@ -119,6 +123,7 @@ const history = new History(20, 0.1);
 
 // Drone model (seen in chase view and as a shadow)
 const droneMesh = buildDroneMesh();
+droneMesh.userData.moving = true;
 scene.add(droneMesh);
 
 // ---------- game state ----------
@@ -522,6 +527,7 @@ function syncPanel() {
   mark('modeSeg', drone.mode);
   mark('taskSeg', mission ? mission.id : '');
   mark('viewSeg', settings.view);
+  mark('qualitySeg', settings.quality);
   $('groundOptions').hidden = settings.view !== 'ground';
   $('noseOptions').hidden = mission.id !== 'nose';
   document.querySelectorAll('[data-inv]').forEach((cb) => (cb.checked = settings.invert[cb.dataset.inv]));
@@ -1002,7 +1008,7 @@ function updateHud(cam) {
     hud.gKnob.style.top = `${gy}px`;
     hud.gVal.style.top = `${gy}px`;
     hud.gVal.textContent = `${Math.round(game.gimbal / DEG)}°`;
-    if (settings.showMap && settings.showHud) minimap.draw(
+    if (settings.showMap && settings.showHud && mapTick++ % 2 === 0) minimap.draw(
       { x: drone.pos.x, z: drone.pos.z, heading: heading() },
       mission.mapMarks?.() || [],
       settings.showTrail ? trail.recent(game.simTime - 30) : [],
@@ -1320,6 +1326,44 @@ const labUpdate = buildLab({
     syncPanel();
   },
 });
+// Move the drone to where it is at the exact moment of this picture, a few
+// milliseconds before or after the last physics step. Returns the undo.
+const leadPos = new THREE.Vector3(),
+  leadQuat = new THREE.Quaternion(),
+  leadTurn = new THREE.Quaternion(),
+  leadAxis = new THREE.Vector3();
+function lead(t) {
+  if (!drone.armed || drone.onGround || isPaused()) return () => {};
+  leadPos.copy(drone.pos);
+  leadQuat.copy(drone.quat);
+  const yaw = game.camYaw;
+  drone.pos.addScaledVector(drone.vel, t);
+  if (drone.isAcro) {
+    const rate = drone.rates.length();
+    if (rate > 0)
+      drone.quat.multiply(leadTurn.setFromAxisAngle(leadAxis.copy(drone.rates).divideScalar(rate), rate * t));
+  } else game.camYaw += drone.motion.spin * t;
+  return () => {
+    drone.pos.copy(leadPos);
+    drone.quat.copy(leadQuat);
+    game.camYaw = yaw;
+  };
+}
+
+// The HUD text is rebuilt every frame but rarely changes. Touch the page only
+// when it did, otherwise the browser lays the HUD out again every frame.
+function buffered(el) {
+  const html = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+  let shown = null,
+    next = html.get.call(el);
+  Object.defineProperty(el, 'innerHTML', { get: () => next, set: (v) => (next = v) });
+  return () => {
+    if (next !== shown) html.set.call(el, (shown = next));
+  };
+}
+const flushHud = ['djiTop', 'telem', 'osd', 'rc', 'task', 'center', 'mark'].map((k) => buffered(hud[k]));
+let mapTick = 0;
+
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
@@ -1331,8 +1375,10 @@ function frame(now) {
   if (game.crash && !game.pause.size) crashGestures(dt);
 
   if (!isPaused()) {
+    // Nearest whole number of steps, so a steady screen gets the same number
+    // of steps every frame. The rest (at most half a step) is added in lead().
     acc += dt;
-    while (acc >= STEP && !isPaused()) {
+    for (let n = Math.round(acc / STEP); n > 0 && !isPaused(); n--) {
       physicsStep(STEP);
       acc -= STEP;
     }
@@ -1345,6 +1391,7 @@ function frame(now) {
     }
   }
 
+  const back = lead(acc);
   droneMesh.position.copy(drone.pos);
   droneMesh.quaternion.copy(drone.quat);
   droneMesh.userData.update(drone.armed, drone.throttleOut, game.simTime);
@@ -1368,14 +1415,17 @@ function frame(now) {
   }
   view.style.cursor = settings.view === 'chase' ? (orbit.id === null ? 'grab' : 'grabbing') : '';
   world.update(dt, now / 1000, cam);
+  world.grass.update(cam, drone.pos, drone.armed ? drone.throttleOut : 0);
+  quality.watch(dt);
   updateHud(cam);
   updateSound();
   guide(drone, now, controls, game.simTime);
   if (assist.phase || rc.live || capture.video || capture.recording) {
-    hud.rc.appendChild(document.createElement('br'));
-    hud.rc.append([assist.phase, capture.label].filter(Boolean).join(' · '));
+    hud.rc.innerHTML += '<br>' + [assist.phase, capture.label].filter(Boolean).join(' · ');
   }
+  for (const flush of flushHud) flush();
   if (video.draw(scene, cam, now)) capture.afterDraw();
+  back();
 
   if (panel.classList.contains('open')) {
     const r = rc.raw;
@@ -1385,6 +1435,23 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
+
+surfaceAll(scene);
+mergeStill(scene);
+const quality = new Quality({
+  world,
+  video,
+  bake: (size) => bakeField(renderer, scene, size),
+  onChange: (label) => ($('qualityNow').textContent = label),
+});
+segment('qualitySeg', (v) => {
+  settings.quality = v;
+  quality.choose(v);
+  syncPanel();
+  save();
+});
+quality.choose(settings.quality);
+video.pipe.warm(scene, [fpvCam, chaseCam]);
 
 resetToPad();
 setTask(settings.task);
@@ -1425,4 +1492,7 @@ window.sim = {
   history,
   trail,
   isPaused,
+  quality,
+  video,
+  renderer,
 };

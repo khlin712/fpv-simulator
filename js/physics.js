@@ -47,9 +47,7 @@ export const MODES = {
     accelK: 4.0,
     brakeK: 3.8,
     // Sport reacts more directly: the acceleration builds up 1.2× faster
-    // (multiplier on the lab's 加速度變化). Kept so the peak tilt rate
-    // (~230°/s) stays within what the gimbal can cancel (240°/s), or the
-    // horizon would swing when a sideways move starts.
+    // (multiplier on the lab's 加速度變化).
     jerkK: 1.2,
     est: ['yawRate', 'maxTilt', 'accelK', 'brakeK'],
   },
