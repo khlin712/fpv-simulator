@@ -49,6 +49,7 @@ set_key LSApplicationCategoryType "public.app-category.simulation-games"
 # Chromium also scans Bluetooth serial ports when listing ports. Without
 # these keys macOS kills the app the moment 連接 RC-N3 is pressed.
 set_key NSBluetoothAlwaysUsageDescription "用來列出可連線的遙控器序列埠（RC-N3 走 USB，不需要藍牙）。"
+set_key NSLocalNetworkUsageDescription "雙人連線時，用來直接連到同一個 Wi-Fi 裡對方的電腦。"
 set_key NSBluetoothPeripheralUsageDescription "用來列出可連線的遙控器序列埠（RC-N3 走 USB，不需要藍牙）。"
 
 echo "5/5 sign (ad hoc, for this Mac)"

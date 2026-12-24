@@ -112,10 +112,17 @@ export class Nature {
       { to: 1e9, parts: (k) => [{ geometry: firCard('abc'.indexOf(k)), material: firFar(), shadow: false }] },
     ]);
     this.crowns = new Scatter(['a', 'b'], [
-      { to: 60, parts: (k) => dress('leaf_' + k, leaves) },
-      { to: 1e9, parts: (k) => dress(`leaf_${k}m`, leaves) },
+      { to: 45, parts: (k) => dress('leaf_' + k, leaves) },
+      { to: 110, parts: (k) => dress(`leaf_${k}m`, leaves) },
+      { to: 1e9, parts: (k) => dress(`leaf_${k}m`, leaves, false) }, // beyond the shadow map
     ]);
-    this.trunks = new Scatter(['a', 'b'], [{ to: 160, parts: (k) => dress('trunk_' + k, leaves) }]);
+    // side boughs of big trees: from afar the main crown is enough
+    this.boughs = new Scatter(['a', 'b'], [
+      { to: 30, parts: (k) => dress('leaf_' + k, leaves) },
+      { to: 65, parts: (k) => dress(`leaf_${k}m`, leaves) },
+      { to: 140, parts: (k) => dress(`leaf_${k}m`, leaves, false) },
+    ]);
+    this.trunks = new Scatter(['a', 'b'], [{ to: 130, parts: (k) => dress('trunk_' + k, leaves) }]);
     this.shrubs = new Scatter(['a', 'b', 'c'], [{ to: 34, parts: (k) => dress('shrub_' + k, leaves) }]);
     // clipped hedges and field crops: many small crowns side by side
     this.crops = new Scatter(['a', 'b'], [
@@ -127,7 +134,7 @@ export class Nature {
       { to: 60, parts: (k) => dress('rock_' + k, { rock: rockMaterial }) },
       { to: 1e9, parts: (k) => dress(`rock_${k}m`, { rock: rockMaterial }) },
     ]);
-    this.wild = [this.firs, this.crowns, this.trunks, this.shrubs, this.crops, this.rocks];
+    this.wild = [this.firs, this.crowns, this.boughs, this.trunks, this.shrubs, this.crops, this.rocks];
   }
   // height, reach and a 0..1 number that picks the tree and its tint
   fir(x, z, height, reach, pick) {
@@ -140,6 +147,9 @@ export class Nature {
   // round crown of the given radius, centred at height y
   broadleaf(x, y, z, radius, pick, color = '#ffffff', flat = 1) {
     this.crowns.add('ab'[Math.round(pick)], x, y, z, radius, radius * flat, radius, pick * 40, color);
+  }
+  bough(x, y, z, radius, pick, color, flat) {
+    this.boughs.add('ab'[Math.round(pick)], x, y, z, radius, radius * flat, radius, pick * 40, color);
   }
   trunk(x, z, height, thick, pick) {
     this.trunks.add('ab'[Math.round(pick)], x, 0, z, thick, height, thick, pick * 40);

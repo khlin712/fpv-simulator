@@ -154,7 +154,7 @@
 #captures {max-height:160px;overflow:auto}
   #loading { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #0f1418; color: #e8eef2; font: 500 17px/1.4 system-ui, sans-serif; }
 </style>
-<link rel="stylesheet" href="flight.css?v=20261224-g4">
+<link rel="stylesheet" href="flight.css?v=20261225-j2">
 </head>
 <body>
   <!-- Safari notice: shown only in Safari (no Web Serial, so the RC-N3 cannot connect) -->
@@ -214,6 +214,14 @@
   <div class="stick" id="stickR"><div class="dot"></div></div>
 </div>
 
+<div id="duoTag" class="hud" hidden></div>
+<div id="duoNote" class="hud" hidden></div>
+<div id="driveHud" class="hud opt" hidden>
+  <div class="dLeft"><b id="dPlace"></b><span id="dLap"></span><span id="dTime" class="mono"></span><small id="dLast" class="mono"></small></div>
+  <div class="dMain"><i class="bar brake"><u id="dBrake"></u></i><b id="dGear" class="mono"></b><b id="dSpeed" class="mono"></b><small>km/h</small><i class="bar gas"><u id="dGas"></u></i></div>
+  <div id="dWarn"></div>
+</div>
+
 <div id="resultCard" class="card"></div>
 <div id="crashCard" class="card"></div>
 
@@ -245,6 +253,28 @@
       </div>
       <div class="note"><span id="raceNow"></span>「配合機型」會跟著你選的機型和飛行模式調整，讓你追得上；百分比是真實比賽速度的比例。</div>
     </div>
+    <details class="group fold" id="duoBox"><summary>雙人連線 · 一人開車、一人飛</summary>
+      <div id="duoOff" class="note">這個場地沒有賽車。請先切到「F1 賽車場」或「訓練場」。</div>
+      <div id="duoOn">
+        <div id="duoStart">
+          <div class="glabel sub">我要</div>
+          <div class="seg wide" id="duoRole"><button data-v="fly">🚁 飛飛機</button><button data-v="drive">🏎 開車</button></div>
+          <div class="row btnrow"><button id="duoHost" class="primary">建立房間</button></div>
+          <div class="glabel sub">或加入對方的房間</div>
+          <div class="row btnrow"><input id="duoCode" class="mono" maxlength="8" placeholder="6 碼代碼" aria-label="房間代碼" autocomplete="off" spellcheck="false"><button id="duoJoin">加入</button></div>
+          <div class="row btnrow"><button id="duoSolo">自己先練開車</button></div>
+        </div>
+        <div id="duoRoom" hidden>
+          <div id="duoCodeRow"><div class="glabel sub">房間代碼</div><div id="duoBig" class="mono"></div><button id="duoCopy">複製代碼</button></div>
+          <div class="note" id="duoNow"></div>
+          <div class="row btnrow"><button id="duoSwap">交換角色</button><button id="duoLeave">離開</button></div>
+        </div>
+        <div id="duoMsg" class="note" role="status"></div>
+        <details class="help"><summary>開車操作與連線說明</summary>
+          <div class="note"><kbd>W</kbd><kbd>S</kbd> 油門／煞車（停下後按住倒車）　<kbd>A</kbd><kbd>D</kbd> 轉向　<kbd>空白</kbd> 手煞車<br><kbd>V</kbd> 車尾／車上視角　<kbd>C</kbd> 回頭看　<kbd>R</kbd> 回到賽道<br>方向鍵、遊戲手把（RT／LT／左搖桿）和 RC-N3（左桿上下油門煞車、右桿左右轉向）也可以開。<br>配對用公開的 PeerJS 服務交換兩台電腦的網路位址，接上後資料直接在兩台之間傳。代碼只給你要一起玩的人。</div>
+        </details>
+      </div>
+    </details>
     <div id="taskSeg" class="tasks"></div>
     <div class="taskinfo">
       <div class="note" id="taskDesc"></div>
@@ -395,8 +425,8 @@
 </div>
 <script>
   // Use one revision across the local module graph, including nested imports.
-  const revision = '20261224-g4';
-  const modules = 'airframe airframe-fpv bench campus capture craft controls display foliage gateguide handling history input kit lab landscape main merge minimap missions observer physics pipeline quality racetrack circuit place rc remote-buttons remote-panel scenery sim-return surfaces trail venues world'.split(' ');
+  const revision = '20261225-j2';
+  const modules = 'airframe airframe-fpv bench campus capture craft controls display driver duo link foliage gateguide handling history input kit lab landscape main merge minimap missions observer physics pipeline quality racetrack circuit place rc remote-buttons remote-panel scenery sim-return surfaces trail venues world'.split(' ');
   const map = document.createElement('script');
   map.type = 'importmap';
   map.textContent = JSON.stringify({ imports: Object.fromEntries(modules.map(name => {

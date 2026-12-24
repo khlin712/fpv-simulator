@@ -34,6 +34,7 @@ const PACE = {
     corner: (k) => Math.sqrt(6.5 / k),
     brake: () => 8,
     pull: (v) => Math.min(5, 45 / Math.max(v, 1)),
+    grip: () => 6.5,
     jerk: 40,
     shift: 1.8,
   },
@@ -44,6 +45,7 @@ const PACE = {
     corner: (k) => Math.min(k > 0.0062 ? Math.sqrt(17 / (k - 0.006)) : 1e3, Math.sqrt(46 / k)),
     brake: (v) => Math.min(46, 17 + 0.0065 * v * v),
     pull: (v) => Math.min(11.5, 900 / Math.max(v, 1)) - 0.00125 * v * v,
+    grip: (v) => Math.min(46, 17 + 0.006 * v * v), // sideways, m/s²
     jerk: 260,
     shift: 3.2,
   },
@@ -57,6 +59,7 @@ function gentle(top) {
     corner: (k) => Math.sqrt((3 * u) / k),
     brake: () => 5 * u ** 0.7,
     pull: (v) => Math.min(4 * u ** 0.6, (40 * u * u) / Math.max(v, 1)),
+    grip: () => 3 * u,
     jerk: 40 * u,
     shift: Math.min(3.2, 1.8 * u ** 0.5),
   };
@@ -69,6 +72,7 @@ function share(p) {
     corner: (k) => r.corner(k) * p,
     brake: (v) => r.brake(v / p) * p * p,
     pull: (v) => r.pull(v / p) * p * p,
+    grip: (v) => r.grip(v / p) * p * p,
     jerk: r.jerk * p ** 3 + 20,
     shift: r.shift * p + 0.6,
   };
@@ -77,6 +81,7 @@ const START_X = -22; // the start line crosses the north straight here
 // keep-out for random trees and scenery
 export const TRACK_RECT = { x0: -72, x1: 116, z0: -117, z1: -54 };
 const WIDTH = F1 ? 13 : 10;
+const ON_ROAD = 0.027; // the road lies 3 cm above its centre line; tyres sink in a little
 const N = F1 ? 2400 : 1200; // samples along the loop
 const WIDE = F1 ? 4 : 1; // how much gentler the bends are than on the small track
 const SIDE = F1 ? WIDTH / 2 - 1.8 : 2.6; // how far the racing line strays from the middle
@@ -183,7 +188,10 @@ function asphaltTexture() {
   return t;
 }
 
+// Drawn a little nearer than they are, so that thin layers on the ground keep
+// their order far away. Only a little: the road would cover the tyres on it.
 export function flat(color, layer, extra = {}) {
+  layer = Math.max(0, layer - (F1 ? 2 : 1));
   return new THREE.MeshLambertMaterial({
     color,
     polygonOffset: true,
@@ -253,6 +261,36 @@ function brakeGlow() {
   return pair;
 }
 
+// the soft dark patch where a car stands: the sun's shadow map is too coarse
+// for the last centimetres under the tyres and the floor
+let patch;
+function underside() {
+  if (!patch) {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 128;
+    const x = c.getContext('2d');
+    x.filter = 'blur(5px)';
+    x.fillStyle = 'rgba(0,0,0,.55)';
+    x.fillRect(17, 22, 30, 84); // floor
+    x.filter = 'blur(3px)';
+    x.fillStyle = 'rgba(0,0,0,.85)';
+    for (const u of [11, 45]) for (const v of [24, 92]) x.fillRect(u, v, 8, 12); // tyres
+    patch = new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(c),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -8,
+    });
+    patch.userData.raw = true;
+  }
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(3, 6.4).rotateX(-Math.PI / 2), patch);
+  m.position.y = 0.012;
+  return m;
+}
+
 // car points along local -Z; the model points along +x
 function raceCar(body, accent, number) {
   const c = document.createElement('canvas');
@@ -273,7 +311,7 @@ function raceCar(body, accent, number) {
   const g = new THREE.Group();
   g.add(model);
   const lights = brakeGlow();
-  g.add(lights);
+  g.add(lights, underside());
   for (const w of wheels) w.rotation.order = 'YXZ'; // steer, then roll
   return { g, wheels, look, lights, body: model.children[0] };
 }
@@ -284,6 +322,7 @@ export class RaceTrack {
     const scene = world.scene;
     const { pts, length } = F1 ? surveyed() : centreline();
     this.length = length;
+    this.half = WIDTH / 2;
     this.samples = pts.map((p, i) => {
       const next = pts[(i + 1) % N];
       const t = next.clone().sub(p).setY(0).normalize();
@@ -464,8 +503,17 @@ export class RaceTrack {
     this._grid();
   }
 
+  // how far from the middle a driven car can get (side: -1 left, 1 right)
+  wall(i, side) {
+    if (!F1) return WIDTH / 2 + 1.4;
+    const s = (i * this.length) / N;
+    const pits = side < 0 && (s > this.length - 215 || s < 110); // the pit wall
+    return Math.min(this.apron[side > 0 ? 1 : 0][i] - 0.4, pits ? WIDTH / 2 + 1.8 : Infinity);
+  }
+
   // put the cars on a staggered grid behind the start line and start racing
   start() {
+    if (this.keep && this.active) return; // someone is driving: no new grid
     this._grid();
     if (!this.active) for (const car of this.cars) this.world.dynamicBoxes.push(car.box);
     this.active = true;
@@ -475,6 +523,7 @@ export class RaceTrack {
   _grid() {
     this.time = 0;
     this.cars.forEach((car, i) => {
+      if (car.human) return;
       car.s = this.length - 6 - i * 9;
       car.lane = i % 2 ? -2.6 : 2.6;
       car.v = 0;
@@ -491,6 +540,7 @@ export class RaceTrack {
     });
   }
   stop() {
+    if (this.keep) return;
     if (F1) return this.start(); // there the race never ends
     if (!this.active) return;
     this.active = false;
@@ -622,12 +672,13 @@ export class RaceTrack {
     const gapTo = (from, to) => (((to.s - from.s) % L) + L) % L; // how far `to` is ahead of `from`
     const maxLane = WIDTH / 2 - 1.4;
     for (const car of this.cars) {
+      if (car.human) continue; // driven by a person (driver.js)
       // nearest car ahead, and anyone alongside
       let ahead = null;
       let gap = Infinity;
       let alongside = null;
       for (const o of this.cars) {
-        if (o === car) continue;
+        if (o === car || (o.human && Math.abs(o.lane) > WIDTH / 2 + 2)) continue;
         const g = gapTo(car, o);
         if (g < gap) {
           gap = g;
@@ -649,12 +700,14 @@ export class RaceTrack {
       // a car alongside
       const lane = this.line[i];
       let wantLane = lane;
-      if (gap < 24 && ahead.v < car.v + 6) {
+      // a person may be slow or stand still: see that from further away
+      const look = ahead?.human ? Math.max(24, (car.v - ahead.v) * 2.4) : 24;
+      if (gap < look && ahead.v < car.v + 6) {
         if (car.passing !== ahead) {
           car.passing = ahead;
           car.side = ahead.lane > 0 ? -1 : 1;
         }
-        const clear = 3.4 * Math.min(1, (24 - gap) / 10);
+        const clear = 3.4 * Math.min(1, (look - gap) / (look * 0.4));
         wantLane = car.side > 0 ? Math.max(lane, ahead.lane + clear) : Math.min(lane, ahead.lane - clear);
       } else car.passing = null;
       if (alongside) wantLane = car.lane >= alongside.lane ? Math.max(wantLane, alongside.lane + 3.4) : Math.min(wantLane, alongside.lane - 3.4);
@@ -672,6 +725,10 @@ export class RaceTrack {
       }
       // boxed in: lift to the speed of the car in front
       if (gap < 8 && Math.abs(car.lane - ahead.lane) < 2.6) target = Math.min(target, ahead.v * 0.97);
+      if (ahead?.human && Math.abs(car.lane - ahead.lane) < 2.4) {
+        const room = Math.max(0, gap - 7);
+        target = Math.min(target, Math.sqrt(ahead.v ** 2 + 1.4 * this.pace.brake(car.v) * room));
+      }
       // side by side but squeezed against the edge: the car behind gives way
       if (alongside && gapTo(car, alongside) < 6 && Math.abs(car.lane - alongside.lane) < 2.6) target = Math.min(target, alongside.v * 0.95);
       // pedals: full throttle out of the bend, hard on the brakes before the next
@@ -687,6 +744,7 @@ export class RaceTrack {
       for (let j = i + 1; j < this.cars.length; j++) {
         let a = this.cars[i];
         let b = this.cars[j];
+        if (a.human || b.human) continue; // see Driver.touch
         let g = gapTo(a, b); // b ahead of a by g
         if (g > L / 2) {
           [a, b] = [b, a];
@@ -710,32 +768,44 @@ export class RaceTrack {
         }
       }
     for (const car of this.cars) {
-      this.at(car.s, car.lane, car.pos);
-      // heading: along the road, turned a little when moving across it
-      const f = (((car.s % L) + L) % L) / (L / N);
-      const a = this.samples[Math.floor(f) % N].go;
-      const b = this.samples[(Math.floor(f) + 1) % N].go;
-      car.dir.lerpVectors(a, b, f - Math.floor(f)).normalize();
-      const yaw = Math.atan2(-car.dir.x, -car.dir.z) + Math.atan2(car.drift, Math.max(car.v, 6));
-      if (car.yaw === null) car.yaw = yaw;
-      const turn = yaw - car.yaw;
-      car.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 14);
+      let k;
+      if (car.human && car.pose) {
+        const o = car.pose;
+        car.pos.set(o.x, o.y, o.z);
+        const flat = Math.sqrt(1 - o.climb * o.climb);
+        car.dir.set(-Math.sin(o.yaw) * flat, o.climb, -Math.cos(o.yaw) * flat);
+        car.yaw = o.yaw;
+        car.acc = o.acc;
+        k = Math.abs(o.v) > 1 ? -o.r / o.v : 0;
+      } else {
+        this.at(car.s, car.lane, car.pos);
+        // heading: along the road, turned a little when moving across it
+        const f = (((car.s % L) + L) % L) / (L / N);
+        const a = this.samples[Math.floor(f) % N].go;
+        const b = this.samples[(Math.floor(f) + 1) % N].go;
+        car.dir.lerpVectors(a, b, f - Math.floor(f)).normalize();
+        const yaw = Math.atan2(-car.dir.x, -car.dir.z) + Math.atan2(car.drift, Math.max(car.v, 6));
+        if (car.yaw === null) car.yaw = yaw;
+        const turn = yaw - car.yaw;
+        car.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 14);
+        k = this.curve[this.index(car.s)];
+      }
       car.g.position.copy(car.pos);
+      car.g.position.y += ON_ROAD;
       car.g.rotation.set(Math.asin(car.dir.y), car.yaw, 0, 'YXZ');
       // the body dives under braking, squats on the throttle and leans out of
       // the bend; the front wheels steer and the brake lights come on
-      const k = this.curve[this.index(car.s)];
       const ease = Math.min(1, dt * 9);
       car.dive += (Math.max(-0.045, Math.min(0.03, car.acc * 0.0055)) - car.dive) * ease;
       car.lean += (Math.max(-0.04, Math.min(0.04, k * car.v * car.v * 0.0055)) - car.lean) * ease;
-      car.steer += (Math.atan(2.9 * k) * 1.15 - car.steer) * ease;
+      car.steer += ((car.human ? (car.pose?.steer ?? 0) : Math.atan(2.9 * k)) * 1.15 - car.steer) * ease;
       car.body.rotation.set(-car.lean, 0, car.dive);
       if (car.acc < -1.2) car.braking = 0.12; // a short hold, so the lights do not flutter
       else car.braking = Math.max(0, car.braking - dt);
       car.look.userData.tint.uBrake.value = car.braking > 0 ? 8 : 0.35;
       car.lights.visible = car.braking > 0;
       car.wheels.forEach((w, n) => {
-        w.rotation.z -= (car.v * dt) / 0.36;
+        w.rotation.z -= ((car.human && car.pose ? car.pose.v : car.v) * dt) / 0.36;
         if (n < 2) w.rotation.y = -car.steer;
       });
       const half = F1 ? 2.8 : 2.5;
@@ -748,7 +818,17 @@ export class RaceTrack {
   // The rest of a step, for the picture only: the drone gets the same, so the
   // two keep their distance and the cars do not tremble in front of the camera.
   lead(t) {
-    for (const car of this.cars) if (car.running !== false) car.g.position.copy(car.pos).addScaledVector(car.dir, car.v * t);
+    for (const car of this.cars) {
+      if (car.running === false) continue;
+      car.g.position.copy(car.pos).addScaledVector(car.dir, (car.human && car.pose ? car.pose.v : car.v) * t);
+      car.g.position.y += ON_ROAD;
+      if (car.human && car.pose) {
+        const { yaw, u, r } = car.pose;
+        car.g.position.x += Math.cos(yaw) * u * t;
+        car.g.position.z -= Math.sin(yaw) * u * t;
+        car.g.rotation.y = yaw + r * t;
+      }
+    }
   }
   // is a car close enough for its moving shadow to be seen?
   near(p, metres) {

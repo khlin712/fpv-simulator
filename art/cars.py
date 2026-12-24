@@ -6,6 +6,8 @@ from kit import *
 import kit
 
 LOOKS['accent'] = ((1, 1, 1), .3, 0, .5, 0)
+LOOKS['rubber'] = ((.030, .030, .031), .82, 0, 0, 0)
+LOOKS['ringed'] = ((.62, .47, .05), .7, 0, 0, 0)
 
 
 def curve(xs, ys, sigma=.09):
@@ -125,16 +127,42 @@ def sheet(name, bvh, low, top, d, m, nx=12, ny=5, lift=.004, uv=False, rim=0):
     return o
 
 
+def facing(o, way):
+    """Turn the faces so that they look the way they should: way(centre) gives it for some of them."""
+    score = 0
+    for p in o.data.polygons:
+        d = way(p.center)
+        if d is not None:
+            score += p.normal.dot(d) * p.area
+    if score < 0:
+        o.data.flip_normals()
+    return o
+
+
 def wheel(name, r, w, rim, style):
     """Outer face towards +y; spins around y."""
     h = w / 2
-    tyre = lathe('tyre', [(rim - .008, h - .03, 'rubber'), (rim + .012, h - .008), (r - .045, h), (r - .014, h - .016), (r, h - .04),
-                          (r, .012), (r - .008, .008), (r - .008, -.008), (r, -.012), (r, -h + .04), (r - .014, -h + .016), (r - .045, -h), (rim, -h + .02)],
-                 40, 'rubber', 'y')
+    slick = style == 'race'
+    # outer bead, side wall (with a coloured ring on racing tyres), round shoulder, tread, and back
+    side = [(rim - .008, h - .03), (rim + .012, h - .010)]
+    if slick:
+        a0, a1 = rim + (r - rim) * .42, rim + (r - rim) * .60
+        side += [(a0, h - .001, 'ringed'), (a1, h - .001)]
+    else:
+        side += [((rim + r) / 2, h)]
+    R = min(.045, (r - rim) * .4)
+    side += [(r - R + R * math.sin(t), h - R - .004 + R * math.cos(t)) for t in np.linspace(.35, math.pi / 2, 5)]
+    tread = [] if slick else [(r, w / 6 + .005), (r - .007, w / 6 + .003), (r - .007, w / 6 - .003), (r, w / 6 - .005)]
+    back = [(q[0], -q[1]) for q in reversed(side)]
+    mid = tread + [(q[0], -q[1]) for q in reversed(tread)]
+    tyre = facing(lathe('tyre', side + mid + back, 48, 'rubber', 'y'), lambda c: Vector((c.x, 0, c.z)) if math.hypot(c.x, c.z) > r - .02 else None)
     a = 'darkalloy' if style == 'race' else 'alloy'
     barrel = lathe('barrel', [(rim - .012, -h + .03), (rim - .03, 0), (rim - .026, h - .06), (rim - .02, h - .03), (rim + .004, h - .014), (rim + .004, h - .03)], 40, a, 'y')
+    facing(barrel, lambda c: Vector((-c.x, 0, -c.z)) if abs(c.y) < h - .07 else None)
     disc = lathe('disc', [(.02, h - .10, 'steel'), (rim * .72, h - .10, 'steel'), (rim * .72, h - .125, 'steel'), (.02, h - .125)], 28, 'steel', 'y')
     hub = lathe('hub', [(0, h - .028, 'trim'), (.028, h - .028, 'trim'), (.034, h - .034), (.062, h - .046), (.075, h - .09)], 20, a, 'y')
+    facing(disc, lambda c: Vector((0, 1, 0)) if c.y > h - .102 else None)
+    facing(hub, lambda c: Vector((0, 1, 0)))
     parts = [tyre, barrel, disc, hub]
     n = 10 if style == 'race' else 5
     for i in range(n):
@@ -153,7 +181,7 @@ def wheel(name, r, w, rim, style):
                 o.data.flip_normals()
             parts.append(o)
     if style == 'race':
-        nut = lathe('nut', [(0, h - .008, 'red'), (.02, h - .008, 'red'), (.026, h - .03, 'red')], 6, 'red', 'y')
+        nut = facing(lathe('nut', [(0, h - .008, 'red'), (.02, h - .008, 'red'), (.026, h - .03, 'red')], 6, 'red', 'y'), lambda c: Vector((0, 1, 0)))
         parts.append(nut)
     o = join(name, parts)
     return sharp(o, 40)

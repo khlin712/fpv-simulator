@@ -324,3 +324,30 @@ progress {
   #panel { width: 100vw; }
 }
 #panel #lab > summary small { display: none; }
+
+/* two players: one drives, one flies */
+#duoCode { width: 130px; padding: 8px 10px; font-size: 17px; letter-spacing: 3px; text-transform: uppercase; background: #243542; color: #fff; border: 1px solid #526371; border-radius: 8px; }
+#duoCode::placeholder { letter-spacing: 0; font-size: 13px; text-transform: none; }
+#duoBig { font-size: 34px; font-weight: 700; letter-spacing: 6px; color: var(--accent); user-select: text; margin: 2px 0 8px; }
+#duoMsg.bad { color: var(--bad); }
+#duoMsg.good { color: var(--accent); }
+#duoTag { left: 0; top: 0; padding: 3px 10px; border-radius: 999px; background: var(--chip); border: 1px solid var(--accent); font-size: 13px; font-weight: 700; white-space: nowrap; text-shadow: none; }
+#duoNote { right: 16px; top: 92px; padding: 5px 11px; border-radius: 10px; background: var(--chip); font-size: 12.5px; text-shadow: none; }
+body.driving :is(#djiTop, #telem, #gimbal, #osd, #thrBar, #task, #rcbadge, #center, #crosshair, #groundInfo, #orientation, #pointer, #sticks, #resultCard, #crashCard) { display: none !important; }
+body.driving #djiBottom { display: flex !important; }
+body.driving.nohud #djiBottom { display: none !important; }
+#driveHud { inset: 0; }
+#driveHud .dLeft { position: absolute; left: 16px; top: 14px; display: grid; gap: 2px; padding: 10px 14px; border-radius: 14px; background: var(--chip); font-size: 14px; text-shadow: none; }
+#driveHud #dPlace { font-size: 24px; color: var(--accent); }
+#driveHud #dTime { font-size: 20px; }
+#driveHud .dLeft small { color: var(--dim); font-size: 12px; }
+#driveHud .dMain { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: flex-end; gap: 12px; padding: 10px 18px; border-radius: 16px; background: var(--chip); text-shadow: none; }
+#driveHud #dSpeed { font-size: 46px; line-height: 1; width: 3ch; text-align: right; }
+#driveHud #dGear { font-size: 28px; line-height: 1.2; color: var(--warn); width: 1ch; }
+#driveHud .dMain small { color: var(--dim); padding-bottom: 4px; }
+#driveHud .bar { width: 8px; height: 46px; border-radius: 4px; background: #ffffff24; overflow: hidden; }
+#driveHud .bar u { display: block; height: 100%; transform-origin: bottom; transform: scaleY(0); }
+#driveHud .gas u { background: var(--accent); }
+#driveHud .brake u { background: var(--bad); }
+#driveHud #dWarn { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); font-size: 20px; font-weight: 700; color: var(--warn); }
+body.driving #duoNote { top: 14px; }

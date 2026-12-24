@@ -12,7 +12,9 @@ const WEB = path.join(__dirname, 'web');
 
 // The RC-N3 is a USB serial device. Do not scan Bluetooth serial ports
 // (that would also trigger a macOS Bluetooth permission prompt).
-app.commandLine.appendSwitch('disable-features', 'EnableBluetoothSerialPortProfileInSerialApi');
+// Two players on one Wi-Fi find each other by their real local address (only
+// sent to the other player's computer, by way of the meeting point).
+app.commandLine.appendSwitch('disable-features', 'EnableBluetoothSerialPortProfileInSerialApi,WebRtcHideLocalIpsWithMdns');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'neo', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },

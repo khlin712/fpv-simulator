@@ -117,10 +117,9 @@ export class Quality {
       this.apply(...AUTO[++this.step]);
       remember(this.step);
     }
-    // Ten calm seconds: there may be room for a better picture. More pixels
-    // can come at any time; a new level of detail takes a moment to prepare,
-    // so it waits until the drone is on the ground or the game is paused.
-    if (this.calm >= 10 && this.step > (this.best ?? 0) && (AUTO[this.step - 1][0] === this.level || this.resting())) {
+    // Ten calm seconds: there may be room for a better picture. Changing it is
+    // a visible jolt, so that waits until the drone stands or the game is paused.
+    if (this.calm >= 10 && this.step > (this.best ?? 0) && this.resting()) {
       this.calm = 0;
       this.apply(...AUTO[--this.step]);
       remember(this.step);

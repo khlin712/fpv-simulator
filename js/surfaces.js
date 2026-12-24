@@ -221,13 +221,11 @@ const KIND = {
     float sheet = floor(vRoad.y / 97.) + floor(vVert / 4.4) * 7.;
     diffuseColor.rgb *= .92 + .16 * fract(sin(sheet * 12.99) * 43.7);
     float joint = abs(fract(vVert / 4.4) - .5);
-    diffuseColor.rgb *= 1. - .35 * smoothstep(.492 - fw * .1, .498, joint) * (1. - smoothstep(.02, .12, fw));
-    // rubber laid down by the tyres: two dark bands on the line, streaks around it
-    float tyre = abs(abs(vRoad.x) - .78);
-    float rubber = .50 * exp(-tyre * tyre * 3.4) + .30 * exp(-vRoad.x * vRoad.x * .16);
-    rubber *= .75 + .5 * c.r;
-    float skid = smoothstep(.52, .82, c.g) * smoothstep(.35, .7, a.b) * exp(-vRoad.x * vRoad.x * .10);
-    diffuseColor.rgb *= 1. - clamp(rubber + .35 * skid, 0., .72);
+    diffuseColor.rgb *= 1. - .14 * smoothstep(.492 - fw * .1, .498, joint) * (1. - smoothstep(.02, .12, fw));
+    // the line cars use is only a little darker: one wide, uneven, soft-edged area
+    float used = exp(-vRoad.x * vRoad.x * .07);
+    float rubber = used * (.05 + .13 * smoothstep(.25, .8, c.r * .5 + a.b * .5));
+    diffuseColor.rgb *= 1. - rubber;
     gloss *= .4 + rubber + a.r * .5;` },
   concrete: { tex: 'concrete', gloss: 0.05, code: `
     vec4 a = texture2D(uNoise, uv * .05), b = texture2D(uNoise, uv * .7);

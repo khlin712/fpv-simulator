@@ -26,6 +26,7 @@ import { loadKit, setReflections } from './kit.js';
 import { reflections } from './landscape.js';
 import { mergeStill } from './merge.js';
 import { Quality } from './quality.js';
+import { Duo } from './duo.js';
 
 const DEG = Math.PI / 180;
 const MAX_R = BOUNDS.r;
@@ -323,9 +324,11 @@ function toggleArm() {
 }
 
 // speed of the race cars: a share of the real one, or matched to the aircraft
+const ownReach = () => (drone.isAcro ? craft.manual * 0.7 : drone.vmax);
+let duo = null; // two-player mode, set up below
 function paceCars() {
   const part = { 30: 0.3, 50: 0.5, 75: 0.75, 100: 1 }[settings.raceSpeed];
-  world.race.tempo(part, drone.isAcro ? craft.manual * 0.7 : drone.vmax);
+  world.race.tempo(part, (duo?.driving && duo.reach) || ownReach());
 }
 
 function setCraft(id) {
@@ -488,20 +491,27 @@ $('craftSeg').innerHTML = Object.entries(CRAFTS)
   .join('');
 segment('craftSeg', setCraft);
 segment('raceSeg', (v) => {
+  setRaceSpeed(v);
+  duo.tellSpeed(v);
+});
+function setRaceSpeed(v) {
   settings.raceSpeed = v;
   save();
   paceCars();
-});
+  syncPanel();
+}
 segment('taskSeg', (v) => setTask(v));
 $('placeSeg').innerHTML = PLACES.map((p) => `<button data-v="${p.id}">${p.name}<small>${p.sub}</small></button>`).join('');
 segment('placeSeg', (v) => {
-  if (v === PLACE) return;
+  if (v !== PLACE) goTo(v);
+});
+function goTo(v) {
   settings.place = v;
   save();
   const url = new URL(location.href);
   url.searchParams.delete('place');
   location.replace(url); // one place is built per page
-});
+}
 function setView(v) {
   settings.view = v;
   observer.reset();
@@ -1230,7 +1240,7 @@ function physicsStep(dt) {
   const wasArmed = drone.armed;
   const wasAirborne = !drone.onGround;
   const wasLanding = drone.landing;
-  world.race.step(dt); // the race cars run on sim time, so they stop when paused
+  if (!duo.on) world.race.step(dt); // the race cars run on sim time, so they stop when paused
   if (!drone.waitForCenter) drone.step(dt, sticks, world);
   const dist = Math.hypot(drone.pos.x - BOUNDS.x, drone.pos.z - BOUNDS.z);
   if (!drone.crashed && (dist > MAX_R || drone.pos.y > MAX_ALT))
@@ -1500,6 +1510,18 @@ let mapTick = 0;
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  if (duo.driving) {
+    // the other person flies; here is only the car
+    const cam = duo.drive(dt, chaseCam);
+    view.style.cursor = '';
+    world.update(dt, now / 1000, cam);
+    world.grass.update(cam);
+    quality.watch(dt);
+    video.pipe.eager = true;
+    video.draw(scene, cam, now);
+    requestAnimationFrame(frame);
+    return;
+  }
   command = input.read();
   sticks = command;
   labUpdate(now, command, dt);
@@ -1525,7 +1547,10 @@ function frame(now) {
   }
 
   const back = lead(acc);
-  if (!isPaused()) world.race.lead(acc);
+  if (duo.on) {
+    duo.step(dt); // the race goes on for the other one, paused here or not
+    world.race.lead(duo.acc);
+  } else if (!isPaused()) world.race.lead(acc);
   droneMesh.position.copy(drone.pos);
   droneMesh.quaternion.copy(drone.quat);
   droneMesh.userData.update(drone.armed, drone.throttleOut, game.simTime);
@@ -1547,6 +1572,7 @@ function frame(now) {
       '°' +
       (missing ? '　飛出畫面，請縮小或開啟跟看' : settings.groundTrack ? '　跟看' : '　鎖定朝向');
   }
+  if (duo.on) duo.film(cam);
   view.style.cursor = settings.view === 'chase' ? (orbit.id === null ? 'grab' : 'grabbing') : '';
   world.update(dt, now / 1000, cam);
   world.grass.update(cam);
@@ -1575,7 +1601,7 @@ world.nature.build(scene);
 surfaceAll(scene);
 mergeStill(scene);
 const quality = new Quality({
-  resting: () => isPaused() || !drone.armed || drone.onGround,
+  resting: () => (duo.driving ? Math.abs(duo.driver.v) < 1 : isPaused() || !drone.armed || drone.onGround),
   world,
   video,
   bake: (size) => {
@@ -1596,6 +1622,29 @@ video.pipe.warm(scene, [fpvCam, chaseCam]);
 quality.probe(scene, fpvCam);
 document.getElementById('loading').remove();
 
+duo = new Duo({
+  world,
+  drone,
+  rc,
+  input,
+  settings,
+  save,
+  flash,
+  place: PLACE,
+  goTo,
+  ownReach,
+  pace: paceCars,
+  setSpeed: setRaceSpeed,
+  droneMesh: () => droneMesh,
+  map: () => minimap,
+  resetVideo: () => {
+    video.reset();
+    video.resize(); // puts the lens back
+  },
+  toPad: resetToPad,
+  toFree: () => setTask('free'),
+  closePanel: () => panel.classList.remove('open'),
+});
 resetToPad();
 setTask(settings.task);
 paceCars();
@@ -1614,6 +1663,7 @@ addEventListener('click', (e) => {
 
 // for debugging and tests in the console
 window.sim = {
+  duo,
   drone,
   world,
   rc,
