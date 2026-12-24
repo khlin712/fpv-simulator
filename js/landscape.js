@@ -1,44 +1,70 @@
 import * as THREE from '../vendor/three.module.js';
 import { SUN, shared } from './surfaces.js';
+import { photo } from './kit.js';
 
-export const HAZE = new THREE.Color('#b3cade'); // horizon colour, also the fog
+export const HAZE = new THREE.Color('#bccbd8'); // horizon colour, also the fog
 
-export function skyline(scene) {
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(1000, 32, 16),
+// Photographed sky (upper half of a panorama, turned so its sun stands where
+// the scene's sun is). skyAt() is also what water and paint reflect.
+const SUN_AT = 0.5995; // where the photo has its sun, 0..1 around the horizon
+export const GLSL_SKY = `
+uniform sampler2D uSky; uniform vec3 uHaze;
+vec3 skyAt(vec3 d){
+  vec2 u = vec2(atan(d.z, d.x) / 6.28318 + ${(SUN_AT - Math.atan2(SUN.z, SUN.x) / (2 * Math.PI)).toFixed(5)}, asin(clamp(d.y, 0., 1.)) / 1.5708);
+  vec3 c = pow(textureLod(uSky, vec2(u.x, clamp(u.y, .004, .996)), 0.).rgb, vec3(2.6)) * 4.;
+  float g = dot(c, vec3(.3, .55, .15));
+  c = max(mix(vec3(g), c, 1.75), 0.) * vec3(1.32, 1.42, 1.62);
+  return mix(uHaze, c, smoothstep(.0, .13, d.y));
+}`;
+export const skyUniforms = () => ({ uSky: { value: photo.sky }, uHaze: { value: HAZE } });
+
+function skyMesh(radius, sunDisc = true) {
+  return new THREE.Mesh(
+    new THREE.SphereGeometry(radius, 32, 16),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
-      uniforms: { uNoise: shared.uNoise, time: shared.uTime, sun: { value: SUN }, haze: { value: HAZE } },
-      vertexShader:
-        'varying vec3 dir; void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `varying vec3 dir;
-    uniform sampler2D uNoise; uniform float time; uniform vec3 sun, haze;
-    float cover(vec2 p){
-      return texture2D(uNoise,p).r*.62+texture2D(uNoise,p*3.1+.2).g*.28+texture2D(uNoise,p*9.7+.6).b*.10;
-    }
-    void main(){
-      vec3 d=normalize(dir);
-      float h=max(d.y,0.);
-      float s=max(0.,dot(d,sun));
-      vec3 c=mix(haze,vec3(.16,.36,.70),smoothstep(0.,.42,h));
-      c=mix(c,vec3(.045,.15,.42),smoothstep(.28,1.,h));
-      c+=vec3(1.,.72,.42)*(.20*pow(s,6.)+.35*pow(s,60.));
-      vec2 p=d.xz/(h+.12)*.075+vec2(time*.0011,time*.0004);
-      float n=cover(p), m=cover(p+normalize(sun.xz)*.022);
-      float a=smoothstep(.50,.68,n)*smoothstep(.03,.22,h);
-      // clouds are bright towards the sun and grey-blue on the far side
-      vec3 cl=mix(vec3(.46,.53,.64),vec3(1.25,1.18,1.06),smoothstep(-.05,.09,n-m+.02));
-      cl=mix(cl,vec3(.40,.46,.56),smoothstep(.66,.92,n)*.6)+vec3(.5,.36,.2)*pow(s,10.);
-      c=mix(c,cl,a*.94);
-      c+=vec3(9.,8.,6.)*smoothstep(.9992,.9996,s)*(1.-a*.9);
-      gl_FragColor=vec4(c,1.);
-    }`,
+      uniforms: { ...skyUniforms(), uNoise: shared.uNoise, sun: { value: SUN } },
+      vertexShader: 'varying vec3 dir; void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position.z=gl_Position.w*.999999;}',
+      fragmentShader: `varying vec3 dir; uniform vec3 sun; uniform sampler2D uNoise; ${GLSL_SKY}
+      void main(){
+        vec3 d = normalize(dir);
+        // finer wisps than the photo holds: frayed edges and a little grain in the clouds
+        vec2 w = d.xz / (d.y + .35);
+        vec4 f = texture2D(uNoise, w * 1.7), g = texture2D(uNoise, w * 5.3 + .4);
+        vec3 c = skyAt(normalize(d + .0045 * (f.rgb - .5) + .0022 * (g.gbr - .5)));
+        float cloud = smoothstep(.55, 1.05, c.r / max(c.b, .001));
+        c *= 1. + cloud * (.16 * (f.g - .5) + .12 * (g.b - .5));
+        ${sunDisc ? 'c += vec3(9., 8., 6.) * smoothstep(.9991, .9996, dot(d, sun));' : 'if (d.y < 0.) c = mix(uHaze * .5, vec3(.085, .095, .045), smoothstep(0., -.15, d.y));'}
+        gl_FragColor = vec4(c, 1.);
+      }`,
     }),
   );
-  sky.renderOrder = -1;
+}
+
+// What shiny things mirror: the sky above, the field below.
+export function reflections(renderer) {
+  const s = new THREE.Scene();
+  s.add(skyMesh(50, false));
+  const gen = new THREE.PMREMGenerator(renderer);
+  const { texture } = gen.fromScene(s, 0, 0.1, 100);
+  gen.dispose();
+  return texture;
+}
+
+export function addSky(scene) {
+  const sky = skyMesh(1000);
+  sky.renderOrder = 2; // last: only where nothing stands in front
   sky.userData.noBake = true;
   scene.add(sky);
+  return (dt, t, cam) => {
+    sky.position.copy(cam.position);
+    shared.uTime.value += dt;
+  };
+}
+
+export function skyline(scene) {
+  const update = addSky(scene);
 
   // One continuous range outside the flight boundary: wooded foothills that
   // climb to bare rock and snow, shaded per pixel and fading into the haze.
@@ -96,12 +122,15 @@ export function skyline(scene) {
         vec3 n = normalize(vN); if (n.y < 0.) n = -n;
         float slope = n.y;
         vec4 a = texture2D(uNoise, vP.xz * .006), b = texture2D(uNoise, vP.xz * .034), e = texture2D(uNoise, vec2(vP.y * .03, (vP.x + vP.z) * .009));
+        vec4 s1 = texture2D(uNoise, vP.xz * .11 + vP.y * .02), s2 = texture2D(uNoise, vP.xz * .29 + vP.y * .05);
+        float near = 1. - smoothstep(350., 900., length(vP - cameraPosition));
         // crags and tree tops tilt the surface locally
+        n = normalize(n + (.22 + .2 * near) * vec3(s1.g - .5, .3 * (s1.b - .5), s1.a - .5) + .25 * near * vec3(s2.g - .5, 0., s2.a - .5));
         n = normalize(n + .55 * vec3(b.g - .5, 0., b.a - .5) + .30 * vec3(a.g - .5, 0., a.a - .5));
         float line = vP.y + 46. * (a.r - .5) + 22. * (b.g - .5);
-        vec3 wood = mix(vec3(.020,.050,.022), vec3(.050,.085,.030), b.b) * (.55 + .9 * b.r);
-        vec3 meadow = vec3(.085,.115,.035) * (.7 + .5 * b.g);
-        vec3 rock = mix(vec3(.13,.125,.125), vec3(.27,.25,.235), e.r) * (.6 + .7 * b.b);
+        vec3 wood = mix(vec3(.018,.036,.020), vec3(.044,.066,.028), b.b) * (.35 + .8 * b.r + .7 * s1.b * (.5 + s2.r));
+        vec3 meadow = vec3(.080,.096,.036) * (.5 + .5 * b.g + .4 * s1.r);
+        vec3 rock = mix(vec3(.13,.125,.125), vec3(.27,.25,.235), e.r) * (.42 + .6 * b.b + .5 * s1.g);
         vec3 c = mix(meadow, wood, smoothstep(2., 16., line));
         c = mix(c, rock, max(smoothstep(62., 96., line), smoothstep(.62, .42, slope) * smoothstep(25., 55., line)));
         c = mix(c, vec3(.80,.84,.90), smoothstep(98., 128., line) * smoothstep(.38, .60, slope));
@@ -115,8 +144,5 @@ export function skyline(scene) {
   );
   range.userData.noBake = true;
   scene.add(range);
-  return (dt, t, cam) => {
-    sky.position.copy(cam.position);
-    shared.uTime.value += dt;
-  };
+  return update;
 }

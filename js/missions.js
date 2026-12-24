@@ -1,10 +1,14 @@
-import { carBody } from './scenery.js';
+import { car as kitCar, roundBar } from './kit.js';
+import { gateCloth } from './world.js';
+import { standingFir } from './foliage.js';
 import { GateGuide, gateSide, wrongWay } from './gateguide.js';
 import { noseCheck, noseStart, noseTargets } from './observer.js';
 import { Controls, zero } from './controls.js';
 import * as THREE from '../vendor/three.module.js';
 import { Drone, MODES } from './physics.js';
+import { craft } from './craft.js';
 import { TRAINING } from './world.js';
+import { F1, NTU } from './place.js';
 import { avenueVenue, canyonVenue, eightVenue, meadowVenue, yardVenue } from './venues.js';
 
 // Training missions. Each one gets a ctx from main.js:
@@ -75,6 +79,8 @@ class Mission {
     const mode = this.ctx.drone.mode;
     const key =
       bestKey(this.id, mode) +
+      (craft.id === 'neo2' ? '' : ':' + craft.id) +
+      (F1 && this.id === 'follow' ? ':' + this.ctx.settings.raceSpeed : '') +
       ':v2:' +
       (mode === 'S' ? this.ctx.drone.sportMul : 1) +
       ':' +
@@ -274,7 +280,8 @@ export class SpotLanding extends Mission {
       const d = 25 + Math.random() * 30;
       const x = from.x + Math.cos(a) * d;
       const z = from.z + Math.sin(a) * d;
-      const y = this.manual ? 2 + Math.random() * 4 : 2 + Math.random() * 8;
+      const base = world.ground(x, z);
+      const y = base + (this.manual ? 2 + Math.random() * 4 : 2 + Math.random() * 8);
       if (Math.hypot(x, z) > 110) continue;
       if (world.blocked(x, z, 2)) continue;
       if (world.collides(new THREE.Vector3(x, y, z), 2)) continue;
@@ -283,9 +290,10 @@ export class SpotLanding extends Mission {
     }
     this.ball.position.copy(this.target);
     this.core.position.copy(this.target);
-    this.ring.position.set(this.target.x, 0.03, this.target.z);
-    this.pole.scale.y = this.target.y;
-    this.pole.position.set(this.target.x, this.target.y / 2, this.target.z);
+    const base = world.ground(this.target.x, this.target.z);
+    this.ring.position.set(this.target.x, base + 0.03, this.target.z);
+    this.pole.scale.y = this.target.y - base;
+    this.pole.position.set(this.target.x, (this.target.y + base) / 2, this.target.z);
     this.resetAttempt();
   }
   resetAttempt() {
@@ -556,16 +564,11 @@ export class SlalomDrill extends RunwayMission {
     this.Z = Z;
     this.poles = [];
     const g = this.group;
-    const trunkMat = new THREE.MeshLambertMaterial({ color: '#6b4a2b' });
-    const crownMat = new THREE.MeshLambertMaterial({ color: '#2f6b2a' });
     for (let i = 0; i < 7; i++) {
       const x = -45 + 15 * i;
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 2.5, 8), trunkMat);
-      trunk.position.set(x, 1.25, Z);
-      const crown = new THREE.Mesh(new THREE.ConeGeometry(1.4, 6, 10), crownMat);
-      crown.position.set(x, 5.5, Z);
-      trunk.castShadow = crown.castShadow = true;
-      g.add(trunk, crown);
+      const tree = standingFir(i, 8.5, 1.45);
+      tree.position.set(x, 0, Z);
+      g.add(tree);
       const side = i % 2 === 0 ? 1 : -1; // pass on +z for even trees
       const dot = new THREE.Mesh(
         new THREE.CircleGeometry(0.8, 20),
@@ -678,21 +681,9 @@ export class OrbitShot extends Mission {
     this.desc = '繞著紅色汽車飛一整圈（半徑 6–18 m），用撥輪調鏡頭，讓車子一直在畫面中央。';
     const { x, z } = TRAINING.orbit;
     this.center = new THREE.Vector3(x, 0.8, z);
-    const car = new THREE.Group();
-    carBody(car, new THREE.MeshPhongMaterial({ color: '#d64541', shininess: 70 }));
-    const wheel = new THREE.CylinderGeometry(0.35, 0.35, 0.3, 16);
-    const rubber = new THREE.MeshLambertMaterial({ color: '#111' });
-    for (const [wx, wz] of [[1.3, 0.8], [-1.3, 0.8], [1.3, -0.8], [-1.3, -0.8]]) {
-      const w = new THREE.Mesh(wheel, rubber);
-      w.rotation.x = Math.PI / 2;
-      w.position.set(wx, 0.35, wz);
-      car.add(w);
-    }
+    const car = kitCar('suv', '#9e1f1c').g;
     car.position.set(x, 0, z);
     car.rotation.y = 0.5;
-    car.traverse((o) => {
-      if (o.isMesh) o.castShadow = true;
-    });
     this.group.add(car);
     const ringIn = new THREE.Mesh(
       new THREE.RingGeometry(5.9, 6.1, 64),
@@ -846,7 +837,9 @@ export class FollowCar extends Mission {
     this.id = 'follow';
     this.name = '跟拍賽車';
     this.desc =
-      '五台賽車從起跑格出發，互相超車。飛到紅車（7 號）後方 6–18 m 跟住它 40 秒，讓車子一直在畫面中央。直線約 45 km/h，比 S 模式極速（43 km/h）快一點，要抄內線、預判彎道才跟得住。';
+      F1
+        ? '八台方程式賽車在 1:1 的 Interlagos 賽道繞場。車速照「賽車速度」設定：「配合機型」會讓最高速略低於你目前飛行模式的極速，跟得上；選「真實」就追不上了，適合定點等車或抄內線。飛到紅車（7 號）後方 6–18 m 跟住它 40 秒，讓車子一直在畫面中央。賽道全程落差約 43 m：下坡時要跟著降、上坡時要跟著升，不然車子會跑出畫面或撞地。'
+        : '五台賽車從起跑格出發，互相超車。飛到紅車（7 號）後方 6–18 m 跟住它 40 秒，讓車子一直在畫面中央。賽道有一段長直線和連續髮夾彎，賽車直線會加速到約 50 km/h，進彎前重踩煞車降到約 30 km/h。直線比 S 模式極速（43 km/h）快，要靠抄內線追回來；看到煞車燈亮就要跟著收速度。';
     this.duration = 40;
     this.v = new THREE.Vector3();
     this.resetRun();
@@ -869,7 +862,7 @@ export class FollowCar extends Mission {
     const race = this.ctx.world.race;
     const car = this.car;
     const p = race.at(car.s - 15, 0);
-    p.y = 4;
+    p.y += 4;
     const ahead = race.at(car.s - 13, 0);
     return [p, Math.atan2(-(ahead.x - p.x), -(ahead.z - p.z))];
   }
@@ -897,7 +890,7 @@ export class FollowCar extends Mission {
     const { drone, fpvCam } = this.ctx;
     const car = this.car;
     const target = this.v.copy(car.pos);
-    target.y = 0.8;
+    target.y += 0.8;
     const d = Math.hypot(drone.pos.x - car.pos.x, drone.pos.z - car.pos.z);
     target.project(fpvCam);
     const visible = target.z < 1 && Math.abs(target.x) < 1 && Math.abs(target.y) < 1;
@@ -923,8 +916,8 @@ export class FollowCar extends Mission {
     this.dists.push(m.d);
     if (m.behind) this.behind += dt;
     if (!m.visible) this.lost += dt;
-    if (this.lost > 3 || m.d > 40) {
-      this.ctx.flash(m.d > 40 ? '跟丟了（超過 40 m），重新開始' : '車子離開畫面太久，重新開始', 1800);
+    if (this.lost > 3 || m.d > 45) {
+      this.ctx.flash(m.d > 45 ? '跟丟了（超過 45 m），重新開始' : '車子離開畫面太久，重新開始', 1800);
       this.resetRun();
       return;
     }
@@ -954,14 +947,14 @@ export class FollowCar extends Mission {
     const m = this.live;
     const dist = m.d < 6 ? '太近' : m.d > 18 ? '太遠' : '剛好';
     return {
-      title: `跟拍賽車 · 紅車 7 號 第 ${this.ctx.world.race.order().indexOf(this.car) + 1} 名`,
+      title: `跟拍賽車 · 紅車 第 ${this.ctx.world.race.order().indexOf(this.car) + 1} 名 · ${Math.round(this.car.v * 3.6)} km/h ${this.car.braking > 0 ? '煞車' : this.car.acc > 0.8 ? '加速' : ''}`,
       big: this.running ? `${Math.max(0, this.duration - this.t).toFixed(1)} s` : '飛到紅車後方開始',
       sub: `距離 ${m.d.toFixed(0)} m ${dist}（6–18）　置中 ${m.visible ? Math.round((1 - m.err) * 100) : 0}%　${m.behind ? '在後方' : '不在後方'}`,
     };
   }
   pointer() {
     const p = this.car.pos.clone();
-    p.y = 1;
+    p.y += 1;
     return { pos: p, label: `紅車 ${this.live.d.toFixed(0)}m` };
   }
   mapMarks() {
@@ -1077,12 +1070,13 @@ const ROUTE = [
   [60, 9, -95],
 ];
 export class WaypointRoute extends Mission {
-  constructor(ctx) {
+  constructor(ctx, own = {}) {
     super(ctx);
-    this.id = 'route';
-    this.name = '航點巡邏';
-    this.desc = '依序飛過 8 個航點（高度各不同，綠色是下一個），穿過 1 號開始計時。練長距離判斷方向、距離和高度。';
-    this.points = ROUTE.map(([x, y, z]) => new THREE.Vector3(x, y, z));
+    this.id = own.id ?? 'route';
+    this.name = own.name ?? '航點巡邏';
+    this.desc = own.desc ?? '依序飛過 8 個航點（高度各不同，綠色是下一個），穿過 1 號開始計時。練長距離判斷方向、距離和高度。';
+    this.places = own.places;
+    this.points = (own.route ?? ROUTE).map(([x, y, z]) => new THREE.Vector3(x, y, z));
     this.balls = this.points.map((p, i) => {
       const b = checkpoint(this.group, String(i + 1));
       b.position.copy(p);
@@ -1133,7 +1127,7 @@ export class WaypointRoute extends Mission {
       this.running = false;
       if (this.valid) {
         const par = this.length / (0.75 * topSpeed(drone)) + this.points.length * 1.5;
-        this.result('航點巡邏', 100 * clamp01(par / time), [
+        this.result(this.name, 100 * clamp01(par / time), [
           ['用時', `${time.toFixed(1)} 秒`],
           ['參考時間', `${par.toFixed(1)} 秒`],
           ['航線長度', `${this.length.toFixed(0)} m`],
@@ -1147,14 +1141,14 @@ export class WaypointRoute extends Mission {
     const p = this.points[this.next];
     const dy = p.y - this.ctx.drone.pos.y;
     return {
-      title: '航點巡邏' + (this.running && !this.valid ? '（練習）' : ''),
+      title: this.name + (this.places ? ' · ' + this.places[this.next] : '') + (this.running && !this.valid ? '（練習）' : ''),
       big: this.running ? `${(this.ctx.simTime() - this.t0).toFixed(1)} s` : '飛到 1 號開始',
       sub: `下一個 ${this.next + 1} / ${this.points.length}　高度 ${p.y.toFixed(0)} m（${dy > 1 ? '要爬升' : dy < -1 ? '要下降' : '剛好'}）`,
     };
   }
   pointer() {
     const p = this.points[this.next];
-    return { pos: p, label: `${this.next + 1} 號 ${this.ctx.drone.pos.distanceTo(p).toFixed(0)}m` };
+    return { pos: p, label: `${this.places?.[this.next] ?? this.next + 1 + ' 號'} ${this.ctx.drone.pos.distanceTo(p).toFixed(0)}m` };
   }
   mapMarks() {
     return this.points.map((p, i) => ({
@@ -1646,7 +1640,7 @@ class GateCourse extends Mission {
       const next = cfg.gates[(i + 1) % n];
       const dir = new THREE.Vector3(next.x - prev.x, 0, next.z - prev.z).normalize();
       const gate = { ...g, index: i, center: new THREE.Vector3(g.x, g.y, g.z), dir };
-      gate.mat = new THREE.MeshStandardMaterial({ color: cfg.color, emissive: '#000000', roughness: 0.6 });
+      gate.mat = gateCloth(cfg.color);
       if (g.hoop) this.buildHoop(gate);
       else this.buildGate(gate, g.w || cfg.size.w, g.h || cfg.size.h);
       return gate;
@@ -1678,7 +1672,7 @@ class GateCourse extends Mission {
     ];
     if (bottom > 0.3) bars.push([0, bottom - t / 2, w + 2 * t, t]);
     for (const [cx, cy, sx, sy] of bars) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, t), g.mat);
+      const m = new THREE.Mesh(roundBar(sx, sy, t), g.mat);
       m.position.set(cx, cy, 0);
       m.castShadow = true;
       group.add(m);
@@ -1883,7 +1877,28 @@ export class GateCourseEast extends GateCourse {
   }
 }
 
-export const MISSION_TYPES = [
+// a flight round National Taiwan University
+export class CampusTour extends WaypointRoute {
+  constructor(ctx) {
+    super(ctx, {
+      id: 'tour',
+      name: '校園巡禮',
+      desc: '沿椰林大道飛到傅鐘和校門，再到醉月湖，最後回到總圖書館。綠色是下一個點，穿過第 1 點開始計時。',
+      places: ['椰林大道', '傅鐘', '台大正門', '舊總圖書館', '醉月湖', '湖心亭', '小椰林道', '總圖書館'],
+      route: [
+        [-70, 7, 7],
+        [-232, 9, 14],
+        [-505, 11, 32],
+        [-385, 16, -24],
+        [-205, 14, -285],
+        [-157, 13, -312],
+        [-22, 17, -150],
+        [95, 13, -20],
+      ],
+    });
+  }
+}
+const HERE = [
   FreeFlight,
   NoseIn,
   SpotLanding,
@@ -1903,3 +1918,5 @@ export const MISSION_TYPES = [
   OrbitShot,
   FollowCar,
 ];
+// the F1 circuit has only the drills that do not need their own ground
+export const MISSION_TYPES = F1 ? [FreeFlight, FollowCar, SpotLanding, NoseIn] : NTU ? [FreeFlight, CampusTour, SpotLanding, NoseIn] : HERE;

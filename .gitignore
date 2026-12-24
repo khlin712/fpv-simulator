@@ -2,3 +2,4 @@
 .claude/
 mac-app/node_modules/
 mac-app/dist/
+__pycache__/

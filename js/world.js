@@ -1,8 +1,10 @@
 import { HAZE } from './landscape.js';
 import { SUN, shared, surface } from './surfaces.js';
-import { Grass, pineCrown, pineMaterial } from './foliage.js';
+import { Grass, Nature, chance } from './foliage.js';
+import { piece, roundBar } from './kit.js';
 import * as THREE from '../vendor/three.module.js';
-import { buildScenery, wallTexture, windowFrames } from './scenery.js';
+import { buildScenery } from './scenery.js';
+import { groundAt } from './place.js';
 import { RaceTrack, TRACK_RECT } from './racetrack.js';
 
 // Small seeded RNG so the world looks the same every time.
@@ -46,6 +48,43 @@ function padTexture() {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
+}
+
+// Fabric over foam, as on real race gates: seams, weave and dark chevrons.
+let cloth;
+export function gateCloth(color) {
+  if (!cloth) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#f4f4f4';
+    g.fillRect(0, 0, 256, 64);
+    for (let y = 0; y < 64; y += 2) {
+      g.fillStyle = 'rgba(0,0,0,.05)';
+      g.fillRect(0, y, 256, 1);
+    }
+    g.fillStyle = '#23262b';
+    for (const x of [20, 58]) {
+      g.beginPath();
+      g.moveTo(x, 8);
+      g.lineTo(x + 16, 8);
+      g.lineTo(x + 36, 32);
+      g.lineTo(x + 16, 56);
+      g.lineTo(x, 56);
+      g.lineTo(x + 20, 32);
+      g.fill();
+    }
+    g.fillStyle = 'rgba(0,0,0,.28)';
+    g.fillRect(250, 0, 2, 64);
+    cloth = new THREE.CanvasTexture(c);
+    cloth.wrapS = cloth.wrapT = THREE.RepeatWrapping;
+    cloth.colorSpace = THREE.SRGBColorSpace;
+    cloth.anisotropy = 8;
+  }
+  const m = new THREE.MeshStandardMaterial({ color, map: cloth, roughness: 0.8 });
+  m.userData.raw = true;
+  return m;
 }
 
 function numberTexture(n) {
@@ -126,18 +165,8 @@ export class World {
 
   _build() {
     const s = this.scene;
-    s.background = HAZE.clone();
-    s.fog = new THREE.FogExp2(HAZE, 0.0021);
-
-    // strong warm sun against weak blue sky light: the contrast between lit
-    // and shaded sides is what makes shapes read as solid
-    const hemi = new THREE.HemisphereLight('#a9c8f5', '#5f6b3a', 1.25);
-    s.add(hemi);
-    const sun = new THREE.DirectionalLight('#ffe9c8', 4.3);
-    sun.castShadow = true;
-    s.add(sun, sun.target);
-    this.sun = sun;
-    this.setShadows(2048, 70);
+    this.nature = new Nature(); // trees, rocks and repeated props
+    this._light(0.0021);
 
     // Ground
     const ground = new THREE.Mesh(
@@ -150,18 +179,10 @@ export class World {
     s.add(ground);
     this.grass = new Grass(s);
 
-    // Launch pad
-    const pad = new THREE.Mesh(
-      new THREE.CircleGeometry(1.2, 48),
-      new THREE.MeshLambertMaterial({ map: padTexture(), polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 })
-    );
-    pad.rotation.x = -Math.PI / 2;
-    pad.position.y = 0.01;
-    pad.receiveShadow = true;
-    s.add(pad);
+    this._pad();
 
     // Dirt path loosely following the course
-    const pathMat = new THREE.MeshLambertMaterial({ color: '#9c8458', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    const pathMat = new THREE.MeshLambertMaterial({ color: '#8c7b61', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
     for (let i = 0; i < COURSE.length; i++) {
       const a = COURSE[i];
       const b = COURSE[(i + 1) % COURSE.length];
@@ -184,6 +205,39 @@ export class World {
     this._buildHoverTarget();
   }
 
+  _light(haze) {
+    const s = this.scene;
+    s.background = HAZE.clone();
+    s.fog = new THREE.FogExp2(HAZE, haze);
+
+    // strong warm sun against weak blue sky light: the contrast between lit
+    // and shaded sides is what makes shapes read as solid
+    const hemi = new THREE.HemisphereLight('#a9c8f5', '#5f6b3a', 1.25);
+    s.add(hemi);
+    this.hemi = hemi;
+    const sun = new THREE.DirectionalLight('#ffe9c8', 4.3);
+    sun.castShadow = true;
+    s.add(sun, sun.target);
+    this.sun = sun;
+    this.setShadows(2048, 70);
+  }
+
+  _pad() {
+    const s = this.scene;
+    // Launch pad
+    const pad = new THREE.Mesh(
+      new THREE.CircleGeometry(1.2, 48),
+      new THREE.MeshLambertMaterial({ map: padTexture(), polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 })
+    );
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.y = 0.01;
+    pad.receiveShadow = true;
+    s.add(pad);
+  }
+  ground(x, z) {
+    return groundAt(x, z);
+  }
+
   _buildGates() {
     const { w, h } = this.gateSize;
     const t = 0.18; // bar thickness
@@ -198,7 +252,7 @@ export class World {
       group.position.set(g.x, 0, g.z);
       group.rotation.y = Math.atan2(-dir.x, -dir.z); // local -Z = travel direction
 
-      const frameMat = new THREE.MeshStandardMaterial({ color: '#ff7a1a', emissive: '#000000', roughness: 0.6 });
+      const frameMat = gateCloth('#ff7a1a');
       const top = g.y + h / 2;
       const bottom = g.y - h / 2;
       const bars = [
@@ -210,7 +264,7 @@ export class World {
       if (bottom > 0.3) bars.push([0, bottom - t / 2, w + 2 * t, t]); // bottom bar if raised
       const local = [];
       for (const [cx, cy, sx, sy] of bars) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, t), frameMat);
+        const m = new THREE.Mesh(roundBar(sx, sy, t), frameMat);
         m.position.set(cx, cy, 0);
         m.castShadow = true;
         group.add(m);
@@ -250,18 +304,7 @@ export class World {
 
   _buildTrees() {
     const r = rng(42);
-    const trunkGeo = new THREE.CylinderGeometry(0.15, 0.25, 1, 6);
-    const crownGeo = pineCrown();
-    const trunkMat = new THREE.MeshLambertMaterial({ color: '#6e5846' });
-    trunkMat.userData.surface = 'bark';
-    const crownMat = pineMaterial();
     const N = 380;
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, N);
-    const crowns = new THREE.InstancedMesh(crownGeo, crownMat, N);
-    trunks.castShadow = crowns.castShadow = trunks.receiveShadow = crowns.receiveShadow = true;
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const color = new THREE.Color();
     let n = 0;
     let tries = 0;
     while (n < N && tries < 5000) {
@@ -274,12 +317,15 @@ export class World {
       const trunkH = 1.5 + r() * 2;
       const crownH = 3 + r() * 5;
       const crownR = 1.2 + r() * 1.6;
-      m.compose(new THREE.Vector3(x, trunkH / 2, z), q, new THREE.Vector3(1, trunkH, 1));
-      trunks.setMatrixAt(n, m);
-      m.compose(new THREE.Vector3(x, trunkH + crownH / 2, z), q, new THREE.Vector3(crownR, crownH, crownR));
-      crowns.setMatrixAt(n, m);
-      color.setHSL(0.23 + r() * 0.13, 0.42, 0.2 + r() * 0.12);
-      crowns.setColorAt(n, color);
+      const pick = r();
+      r();
+      this.nature.fir(x, z, trunkH + crownH, crownR, pick);
+      // some undergrowth at the foot of the tree (nothing to crash into)
+      if (chance(x, z) < 0.5) {
+        const a = chance(x, z, 1) * 6.28;
+        const d = 0.7 + chance(x, z, 2);
+        this.nature.shrub(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.7 + 0.5 * chance(x, z, 3), chance(x, z, 4));
+      }
       this.cylinders.push({ x, z, r: 0.25, y0: 0, y1: trunkH });
       // crown as a stack of shrinking cylinders (approximates the cone)
       for (let k = 0; k < 3; k++) {
@@ -289,14 +335,10 @@ export class World {
       }
       n++;
     }
-    trunks.count = crowns.count = n;
-    this.scene.add(trunks, crowns);
   }
 
   _buildBuildings() {
     const r = rng(99);
-    const mats = ['#c9c2b6', '#b5bcc6', '#d6c7a8', '#a9a39a'].map((c) => new THREE.MeshLambertMaterial({ map: wallTexture(c) }));
-    const roof = new THREE.MeshLambertMaterial({ color: '#7a4b3a' });
     const spots = [
       // three southern buildings made room for the race track
       [-30, -40], [-45, -10], [-35, 30], [95, 10], [80, 45],
@@ -305,15 +347,9 @@ export class World {
       const w = 6 + r() * 8;
       const d = 6 + r() * 8;
       const h = 4 + r() * 10;
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats[Math.floor(r() * mats.length)]);
-      b.position.set(x, h / 2, z);
-      b.castShadow = b.receiveShadow = true;
-      this.scene.add(b);
-      windowFrames(this.scene, w, h, d, x, z, 0);
-      const rf = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.4, d + 0.4), roof);
-      rf.position.set(x, h + 0.2, z);
-      rf.castShadow = rf.receiveShadow = true;
-      this.scene.add(rf);
+      r(); // (once picked the wall colour)
+      // modelled for exactly this size (art/place.py)
+      this.scene.add(piece('block_' + spots.findIndex((q) => q[0] === x && q[1] === z), x, 0, z));
       this.boxes.push({ min: new THREE.Vector3(x - w / 2 - 0.2, 0, z - d / 2 - 0.2), max: new THREE.Vector3(x + w / 2 + 0.2, h + 0.4, z + d / 2 + 0.2) });
       this.zones.push({ x, z, r: Math.max(w, d) * 0.75 + 2 });
     }
@@ -342,6 +378,7 @@ export class World {
 
   update(dt, t, cam) {
     this._updateScenery(dt, t, cam);
+    this.nature.update(cam);
     // Live shadows cover the area ahead of the camera. Move in whole texels,
     // otherwise shadow edges crawl while flying.
     const { size, reach } = this.shadow;
@@ -349,15 +386,18 @@ export class World {
     const flat = Math.hypot(look.x, look.z) || 1;
     const ahead = (reach * 0.62 * Math.min(1, flat * 1.4)) / flat;
     const at = target.set(cam.position.x + look.x * ahead, 0, cam.position.z + look.z * ahead);
+    at.y = groundAt(at.x, at.z);
+    const gx = at.x;
+    const gz = at.z;
+    const along = at.dot(SUN); // keeps the lit slab around places far from the pad
     const texel = (reach * 2) / size;
     const u = Math.round(at.dot(sunRight) / texel) * texel;
     const v = Math.round(at.dot(sunUp) / texel) * texel;
-    at.copy(sunRight).multiplyScalar(u).addScaledVector(sunUp, v);
+    at.copy(sunRight).multiplyScalar(u).addScaledVector(sunUp, v).addScaledVector(SUN, along);
     this.sun.target.position.copy(at);
     this.sun.position.copy(at).addScaledVector(SUN, 220);
     // centre of that area on the ground, for the hand-over to baked shadows
-    const drop = at.y / SUN.y;
-    shared.uShadowAt.value.set(at.x - SUN.x * drop, at.z - SUN.z * drop, reach);
+    shared.uShadowAt.value.set(gx, gz, reach);
   }
 
   setShadows(size, reach) {
@@ -423,8 +463,8 @@ export class World {
 
   // Returns a reason string if a sphere at p with radius r hits anything solid.
   collides(p, r) {
-    if (p.y < r + 0.08) {
-      for (const w of this.water) if (Math.hypot(p.x - w.x, p.z - w.z) < w.r) return '掉進湖裡';
+    for (const w of this.water) {
+      if (p.y < (w.y ?? 0) + r + 0.08 && Math.hypot(p.x - w.x, p.z - w.z) < w.r) return '掉進湖裡';
     }
     for (const sph of this.spheres) {
       if ((p.x - sph.x) ** 2 + (p.y - sph.y) ** 2 + (p.z - sph.z) ** 2 < (sph.r + r) ** 2) return '撞到障礙物';

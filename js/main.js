@@ -11,18 +11,25 @@ import * as THREE from '../vendor/three.module.js';
 import { DjiRemote } from './rc.js';
 import { Input } from './input.js';
 import { Drone, MODES } from './physics.js';
+import { CRAFTS, chooseCraft, craft } from './craft.js';
+import { buildFpvMesh } from './airframe-fpv.js';
 import { World } from './world.js';
+import { CircuitWorld } from './circuit.js';
+import { BOUNDS, F1, NTU, PLACE, PLACES, START_YAW, WIDE } from './place.js';
+import { CampusWorld } from './campus.js';
 import { Trail } from './trail.js';
 import { History } from './history.js';
 import { Minimap } from './minimap.js';
 import { MISSION_TYPES } from './missions.js';
 import { bakeField, surfaceAll } from './surfaces.js';
+import { loadKit, setReflections } from './kit.js';
+import { reflections } from './landscape.js';
 import { mergeStill } from './merge.js';
 import { Quality } from './quality.js';
 
 const DEG = Math.PI / 180;
-const WARN_R = 230; // metres from the launch pad (courses reach ~205 m)
-const MAX_R = 250;
+const MAX_R = BOUNDS.r;
+const WARN_R = MAX_R - 20; // metres from the middle of the place (courses reach ~205 m)
 const COUNTDOWN = 1; // seconds of centred sticks before flight resumes
 const MAX_ALT = 120;
 const STEP = 1 / 240;
@@ -53,6 +60,11 @@ const DEFAULTS = {
   showSticks: true,
   brakeHint: true,
   quality: 'auto',
+  place: 'field',
+  craft: 'neo2',
+  ownOf: {}, // camera and manual-flight settings of the aircraft not in use
+  levelView: false,
+  raceSpeed: 'match',
 };
 const settings = Object.assign(
   structuredClone(DEFAULTS),
@@ -67,6 +79,9 @@ if (!settings.soundViewMigrated) {
   if (settings.handling.soundView === 'phone') settings.handling.soundView = 'auto';
   settings.soundViewMigrated = true;
 }
+settings.place = PLACE;
+if (!CRAFTS[settings.craft]) settings.craft = 'neo2';
+chooseCraft(settings.craft);
 settings.invert = Object.assign({}, DEFAULTS.invert, settings.invert);
 settings.rcCenter = Object.assign({}, DEFAULTS.rcCenter, settings.rcCenter);
 if (settings.task === 'hover') settings.task = 'spot';
@@ -84,8 +99,8 @@ renderer.domElement.id = 'view';
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const fpvCam = new THREE.PerspectiveCamera(settings.fov, innerWidth / innerHeight, 0.05, 1500);
-const chaseCam = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 1500);
+const fpvCam = new THREE.PerspectiveCamera(settings.fov, innerWidth / innerHeight, 0.05, WIDE ? 2400 : 1500);
+const chaseCam = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, WIDE ? 2400 : 1500);
 const observer = new Observer();
 const video = new Video(renderer, settings, fpvCam, chaseCam);
 addEventListener('resize', () => video.resize());
@@ -93,7 +108,20 @@ const controls = new Controls();
 const assist = new FlightAssist();
 const capture = new Capture(renderer.domElement, flash);
 
-const world = new World(scene);
+// models and photographed materials first: the world is built from them
+{
+  const note = document.getElementById('loading');
+  try {
+    await loadKit((done) => (note.textContent = `載入場景 ${Math.round(done * 100)}%`));
+  } catch (e) {
+    note.textContent = '場景載入失敗，請檢查網路後重新整理。';
+    throw e;
+  }
+  note.textContent = '佈置場景…';
+  await new Promise((r) => setTimeout(r, 30));
+}
+setReflections(reflections(renderer));
+const world = F1 ? new CircuitWorld(scene) : NTU ? new CampusWorld(scene) : new World(scene);
 const drone = new Drone();
 drone.handling = settings.handling;
 const guide = createGuide(scene, world);
@@ -104,7 +132,7 @@ const history = new History(20, 0.1);
 
 // boundary markers: red/white posts on the MAX_R circle around the launch pad
 {
-  const n = 120;
+  const n = WIDE ? 240 : 120;
   const posts = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.15, 0.15, 3, 6),
     new THREE.MeshLambertMaterial({ color: '#ffffff' }),
@@ -114,7 +142,9 @@ const history = new History(20, 0.1);
   const c = new THREE.Color();
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2;
-    m.makeTranslation(Math.cos(a) * MAX_R, 1.5, Math.sin(a) * MAX_R);
+    const x = BOUNDS.x + Math.cos(a) * MAX_R;
+    const z = BOUNDS.z + Math.sin(a) * MAX_R;
+    m.makeTranslation(x, world.ground(x, z) + 1.5, z);
     posts.setMatrixAt(i, m);
     posts.setColorAt(i, c.set(i % 2 ? '#ffffff' : '#e53935'));
   }
@@ -122,9 +152,17 @@ const history = new History(20, 0.1);
 }
 
 // Drone model (seen in chase view and as a shadow)
-const droneMesh = buildDroneMesh();
-droneMesh.userData.moving = true;
-scene.add(droneMesh);
+let droneMesh;
+function wearCraft() {
+  if (droneMesh) scene.remove(droneMesh);
+  droneMesh = craft.id === 'fpv' ? buildFpvMesh() : buildDroneMesh();
+  droneMesh.userData.moving = true;
+  scene.add(droneMesh);
+}
+wearCraft();
+
+// the DJI FPV has no C mode: that switch position gives its slowest one
+const flown = (m) => (m === 'C' && craft.id === 'fpv' ? 'N' : m);
 
 // ---------- game state ----------
 const game = {
@@ -151,12 +189,14 @@ function applyAcro() {
   drone.acro.rate = settings.rate;
   drone.acro.expo = settings.expo;
   drone.acro.twr = settings.twr;
+  Object.assign(drone.acro, craft.acro);
+  drone.levelView = settings.levelView;
   drone.acro.centerHover = settings.centerHover;
-  drone.sportMul = settings.sportMul;
+  drone.sportMul = craft.id === 'neo2' ? settings.sportMul : 1;
   syncSportNote();
 }
 applyAcro();
-drone.setMode(settings.mode);
+drone.setMode(settings.mode = flown(settings.mode));
 
 function resetResponse() {
   assist.reset();
@@ -216,7 +256,7 @@ function setTask(id) {
 function resetToPad() {
   observer.reset();
   const mode = drone.mode;
-  drone.reset(new THREE.Vector3(0, drone.radius, 0), 0);
+  drone.reset(new THREE.Vector3(0, drone.radius, 0), mission.id === 'free' || mission.id === 'tour' ? START_YAW : 0);
   drone.mode = mode;
   game.gimbal = 0;
   resetResponse();
@@ -282,13 +322,46 @@ function toggleArm() {
   }
 }
 
+// speed of the race cars: a share of the real one, or matched to the aircraft
+function paceCars() {
+  const part = { 30: 0.3, 50: 0.5, 75: 0.75, 100: 1 }[settings.raceSpeed];
+  world.race.tempo(part, drone.isAcro ? craft.manual * 0.7 : drone.vmax);
+}
+
+function setCraft(id) {
+  if (id === craft.id) return;
+  const own = (keys) => Object.fromEntries(keys.map((k) => [k, settings[k]]));
+  const keys = Object.keys(craft.own);
+  settings.ownOf[craft.id] = own(keys);
+  settings.craft = id;
+  chooseCraft(id);
+  Object.assign(settings, craft.own, settings.ownOf[id]);
+  for (const k of keys) {
+    $(k).value = settings[k];
+    $(k).dispatchEvent(new Event('input'));
+  }
+  wearCraft();
+  drone.setMode(flown(drone.mode));
+  settings.mode = drone.mode;
+  applyAcro();
+  save();
+  resetToPad();
+  showSpecs();
+  syncSportNote();
+  paceCars();
+  syncPanel();
+  flash(`換成 ${craft.name}`, 1500);
+}
+
 function setMode(m) {
+  m = flown(m);
   if (!MODES[m]) return;
   drone.setMode(m);
   resetResponse();
   history.clear();
   settings.mode = m;
   save();
+  paceCars();
   flash(`切換到 ${MODES[m].label} 模式`, 1200);
   syncPanel();
 }
@@ -410,7 +483,25 @@ segment('stickModeSeg', (v) => {
   save();
 });
 segment('modeSeg', (v) => setMode(v));
+$('craftSeg').innerHTML = Object.entries(CRAFTS)
+  .map(([id, c]) => `<button data-v="${id}">${c.name}<small>${c.sub}</small></button>`)
+  .join('');
+segment('craftSeg', setCraft);
+segment('raceSeg', (v) => {
+  settings.raceSpeed = v;
+  save();
+  paceCars();
+});
 segment('taskSeg', (v) => setTask(v));
+$('placeSeg').innerHTML = PLACES.map((p) => `<button data-v="${p.id}">${p.name}<small>${p.sub}</small></button>`).join('');
+segment('placeSeg', (v) => {
+  if (v === PLACE) return;
+  settings.place = v;
+  save();
+  const url = new URL(location.href);
+  url.searchParams.delete('place');
+  location.replace(url); // one place is built per page
+});
 function setView(v) {
   settings.view = v;
   observer.reset();
@@ -473,6 +564,7 @@ function checkbox(id, key, after) {
   };
 }
 checkbox('centerHover', 'centerHover');
+checkbox('levelView', 'levelView');
 checkbox('sound', 'sound', () => ensureAudio());
 checkbox('showTrail', 'showTrail');
 checkbox('showHud', 'showHud');
@@ -486,8 +578,8 @@ $('resetBest').onclick = () => {
   flash('已清除最佳成績', 1200);
 };
 
-// official (DJI Neo 2 spec) vs estimated parameters
-{
+// official DJI specs vs estimated parameters
+function showSpecs() {
   const rows = [
     ['水平最高速 (m/s)', 'vmax'],
     ['上升 (m/s)', 'vup'],
@@ -495,17 +587,19 @@ $('resetBest').onclick = () => {
     ['轉向 (°/s)', 'yawRate'],
     ['最大傾角 (°)', 'maxTilt'],
   ];
-  let html = '<tr><th></th><th>C</th><th>N</th><th>S</th></tr>';
+  const columns = craft.id === 'fpv' ? ['N', 'S'] : ['C', 'N', 'S'];
+  let html = `<tr><th>${craft.name}</th>${columns.map((m) => `<th>${m}</th>`).join('')}</tr>`;
   for (const [label, key] of rows) {
     html +=
       `<tr><td>${label}</td>` +
-      ['C', 'N', 'S']
+      columns
         .map((m) => `<td class="${MODES[m].est.includes(key) ? 'est' : ''}">${MODES[m][key]}</td>`)
         .join('') +
       '</tr>';
   }
   $('paramTable').innerHTML = html;
 }
+showSpecs();
 
 function syncSportNote() {
   const el = document.getElementById('sportNote');
@@ -514,8 +608,8 @@ function syncSportNote() {
   const v = MODES.S.vmax * mul;
   el.innerHTML =
     mul === 1
-      ? `S 模式極速 ${v} m/s（${Math.round(v * 3.6)} km/h），符合 Neo 2 官方規格。`
-      : `<span style="color:var(--warn)">⚠ 超出 Neo 2 規格</span>：S 模式極速 ${v.toFixed(1)} m/s（${Math.round(v * 3.6)} km/h），最大傾角 ${Math.round(Math.min(55, Math.atan(Math.tan(MODES.S.maxTilt * DEG) * mul) / DEG))}°，煞車距離也會變長。1.0× 為標準速度，手感仍需校準。`;
+      ? `S 模式極速 ${v} m/s（${Math.round(v * 3.6)} km/h），符合 ${craft.name} 官方規格。`
+      : `<span style="color:var(--warn)">⚠ 超出 ${craft.name} 規格</span>：S 模式極速 ${v.toFixed(1)} m/s（${Math.round(v * 3.6)} km/h），最大傾角 ${Math.round(Math.min(craft.tiltCap, Math.atan(Math.tan(MODES.S.maxTilt * DEG) * mul) / DEG))}°，煞車距離也會變長。1.0× 為標準速度，手感仍需校準。`;
 }
 
 function syncPanel() {
@@ -525,6 +619,16 @@ function syncPanel() {
       .forEach((b) => b.classList.toggle('on', b.dataset.v === String(v)));
   mark('stickModeSeg', settings.stickMode);
   mark('modeSeg', drone.mode);
+  mark('placeSeg', PLACE);
+  mark('craftSeg', craft.id);
+  mark('raceSeg', settings.raceSpeed);
+  $('raceGroup').hidden = !F1;
+  $('sportGroup').hidden = craft.id !== 'neo2';
+  $('raceNow').textContent = F1 ? `目前直線最高約 ${Math.round(Math.max(...world.race.speed) * 3.6)} km/h。` : '';
+  $('levelRow').hidden = !craft.banks;
+  $('craftNote').hidden = craft.id !== 'fpv';
+  document.querySelector('.tailname').textContent = craft.id === 'fpv' ? '黑色電池＝機尾' : '橘色機尾';
+  document.querySelector('#modeSeg [data-v=C]').hidden = craft.id === 'fpv';
   mark('taskSeg', mission ? mission.id : '');
   mark('viewSeg', settings.view);
   mark('qualitySeg', settings.quality);
@@ -535,7 +639,7 @@ function syncPanel() {
     $(id).checked = settings[id];
   $('taskDesc').textContent = mission ? mission.desc : '';
   $('pstatus').innerHTML =
-    `<span>${MODES[drone.mode].label}</span><span>${mission ? mission.name : ''}</span>` +
+    `<span>${craft.name} · ${MODES[drone.mode].label}</span><span>${mission ? mission.name : ''}</span>` +
     `<span class="${rc.live ? 'ok' : ''}">${rc.live ? '● 遙控器已連線' : '○ 鍵盤操作'}</span>`;
   document.body.classList.toggle('nohud', !settings.showHud);
   $('sticks').style.display = settings.showSticks ? '' : 'none';
@@ -620,7 +724,7 @@ function radioAction(action, force = false, selector = false) {
   if (action.startsWith('mode')) {
     const m = action.at(-1);
     if (selector && drone.isAcro && !force) return;
-    if (m !== drone.mode) setMode(m);
+    if (flown(m) !== drone.mode) setMode(m);
     return;
   }
   if (action === 'pause' || (action === 'brake' && drone.isAcro)) {
@@ -738,9 +842,9 @@ function updateSound() {
   );
   audio.gain.gain.setTargetAtTime(on ? (0.022 + t * 0.055) * attenuation : 0, now, 0.05);
   audio.filt.frequency.setTargetAtTime(500 + t * 1700, now, 0.04);
-  audio.osc.frequency.setTargetAtTime(110 + t * 320, now, 0.04);
+  audio.osc.frequency.setTargetAtTime((110 + t * 320) * craft.tone, now, 0.04);
   audio.osc2.frequency.setTargetAtTime(
-    220 + t * 640 + 7 * (drone.isAcro ? drone.rates.y : drone.motion.spin),
+    (220 + t * 640) * craft.tone + 7 * (drone.isAcro ? drone.rates.y : drone.motion.spin),
     now,
     0.04,
   );
@@ -1081,7 +1185,7 @@ function updateHud(cam) {
       ' 秒後停槳</small>';
   else if (!drone.armed && drone.onGround)
     center = '<small>兩支搖桿往下、往內扳到底啟動馬達（或按空白鍵）</small>';
-  else if (dist > WARN_R)
+  else if (Math.hypot(drone.pos.x - BOUNDS.x, drone.pos.z - BOUNDS.z) > WARN_R)
     center = `<span style="color:var(--warn)">⚠ 快到邊界了，請往回飛</span><small>超過 ${MAX_R} m 算撞機</small>`;
   else if (drone.pos.y > MAX_ALT - 20) center = '<span style="color:var(--warn)">⚠ 太高了，請下降</span>';
   hud.center.innerHTML = center;
@@ -1128,7 +1232,7 @@ function physicsStep(dt) {
   const wasLanding = drone.landing;
   world.race.step(dt); // the race cars run on sim time, so they stop when paused
   if (!drone.waitForCenter) drone.step(dt, sticks, world);
-  const dist = Math.hypot(drone.pos.x, drone.pos.z);
+  const dist = Math.hypot(drone.pos.x - BOUNDS.x, drone.pos.z - BOUNDS.z);
   if (!drone.crashed && (dist > MAX_R || drone.pos.y > MAX_ALT))
     drone.crash(dist > MAX_R ? '飛出邊界' : '飛太高了');
   if (drone.crashed) {
@@ -1223,7 +1327,35 @@ function cameraPose() {
   if (vib) fpvCam.rotateX(vib * Math.sin(game.simTime * 157));
   fpvCam.updateMatrixWorld();
 }
+// The nearest distance a camera draws. The smaller it is, the worse far
+// surfaces can be told apart (at 90 m: 1 cm with 0.05, 1.5 mm with 0.35), and
+// thin details on far buildings start to flicker. So it is only that small
+// when something really is close to the lens.
+const NEAR = [
+  [0.35, 1.1],
+  [0.16, 0.5],
+]; // [distance, free room needed around the camera]
+const gapToDrone = new THREE.Vector3();
+function clearView(cam) {
+  const p = cam.position;
+  const room = cam === fpvCam ? Infinity : gapToDrone.subVectors(p, drone.pos).length() - 0.25;
+  let near = 0.05;
+  for (const [n, free] of NEAR) {
+    const need = cam.near >= n ? free : free * 1.25; // no switching to and fro
+    if (p.y - world.ground(p.x, p.z) > need && room > need && !world.collides(p, need)) {
+      near = n;
+      break;
+    }
+  }
+  if (cam.near === near) return cam;
+  cam.near = near;
+  cam.updateProjectionMatrix();
+  return cam;
+}
 function updateCameras(dt) {
+  return clearView(placeCameras(dt));
+}
+function placeCameras(dt) {
   cameraPose();
   if (settings.view === 'fpv') {
     chaseYaw = null;
@@ -1258,7 +1390,7 @@ function updateCameras(dt) {
   const radius = 1.84 - 0.58 * orbit.zoom;
   const range = Math.cos(elev) * radius;
   chaseCam.position.set(Math.sin(yaw) * range, Math.sin(elev) * radius, Math.cos(yaw) * range).add(drone.pos);
-  chaseCam.position.y = Math.max(0.15, chaseCam.position.y);
+  chaseCam.position.y = Math.max(world.ground(chaseCam.position.x, chaseCam.position.z) + 0.15, chaseCam.position.y);
   // Keep the camera out of rocks, buildings and containers by pulling it in
   // toward the drone. Thin things (gates, wires, poles, fences) are ignored
   // so flying through a gate doesn't make the camera jump, and the pull is
@@ -1280,6 +1412,7 @@ function updateCameras(dt) {
 // Large solid objects only (for the chase camera).
 let camFree = 1;
 function bulky(p, r) {
+  if (world.bulky?.(p, r)) return true;
   for (const b of world.boxes) {
     if (Math.min(b.max.x - b.min.x, b.max.z - b.min.z) < 0.5) continue;
     if (p.x > b.min.x - r && p.x < b.max.x + r && p.y > b.min.y - r && p.y < b.max.y + r && p.z > b.min.z - r && p.z < b.max.z + r)
@@ -1392,6 +1525,7 @@ function frame(now) {
   }
 
   const back = lead(acc);
+  if (!isPaused()) world.race.lead(acc);
   droneMesh.position.copy(drone.pos);
   droneMesh.quaternion.copy(drone.quat);
   droneMesh.userData.update(drone.armed, drone.throttleOut, game.simTime);
@@ -1415,7 +1549,7 @@ function frame(now) {
   }
   view.style.cursor = settings.view === 'chase' ? (orbit.id === null ? 'grab' : 'grabbing') : '';
   world.update(dt, now / 1000, cam);
-  world.grass.update(cam, drone.pos, drone.armed ? drone.throttleOut : 0);
+  world.grass.update(cam);
   quality.watch(dt);
   updateHud(cam);
   updateSound();
@@ -1424,6 +1558,7 @@ function frame(now) {
     hud.rc.innerHTML += '<br>' + [assist.phase, capture.label].filter(Boolean).join(' · ');
   }
   for (const flush of flushHud) flush();
+  video.pipe.eager = world.race.near(cam.position, 90); // car shadows must keep up with the cars
   if (video.draw(scene, cam, now)) capture.afterDraw();
   back();
 
@@ -1436,12 +1571,17 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+world.nature.build(scene);
 surfaceAll(scene);
 mergeStill(scene);
 const quality = new Quality({
+  resting: () => isPaused() || !drone.armed || drone.onGround,
   world,
   video,
-  bake: (size) => bakeField(renderer, scene, size),
+  bake: (size) => {
+    world.nature.pose();
+    bakeField(renderer, scene, size);
+  },
   onChange: (label) => ($('qualityNow').textContent = label),
 });
 segment('qualitySeg', (v) => {
@@ -1451,10 +1591,14 @@ segment('qualitySeg', (v) => {
   save();
 });
 quality.choose(settings.quality);
+world.nature.update(fpvCam);
 video.pipe.warm(scene, [fpvCam, chaseCam]);
+quality.probe(scene, fpvCam);
+document.getElementById('loading').remove();
 
 resetToPad();
 setTask(settings.task);
+paceCars();
 syncPanel();
 if (!localStorage.getItem('neoSimSeenPanel')) {
   panel.classList.add('open');

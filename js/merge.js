@@ -1,9 +1,10 @@
 import * as THREE from '../vendor/three.module.js';
+import { F1 } from './place.js';
 
 // Joins the thousands of small still meshes into one mesh per material and
 // map square. The picture is the same; the computer issues far fewer draws.
 
-const CELL = 90;
+const CELL = F1 ? 240 : 90;
 
 function keyOf(m) {
   return [
@@ -31,7 +32,7 @@ export function mergeStill(scene) {
     const mats = [o.material].flat();
     if (!mats.every((m) => m.isMeshLambertMaterial && !m.transparent)) return;
     const g = o.geometry;
-    if (g.isInstancedBufferGeometry || !g.attributes.normal) return;
+    if (g.isInstancedBufferGeometry || !g.attributes.normal || g.attributes.road || o.userData.whole) return;
     o.updateWorldMatrix(true, false);
     const at = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
     const cell = Math.round(at.x / CELL) + ',' + Math.round(at.z / CELL);

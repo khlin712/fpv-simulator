@@ -63,13 +63,15 @@ export class Pipeline {
         useAo: { value: 0 },
         aoTexel: { value: new THREE.Vector2() },
         exposure: { value: 1.28 },
+        sharp: { value: 0.1 },
       },
       vertexShader: VERT,
-      fragmentShader: `varying vec2 uv0; uniform sampler2D frame, ao, depth; uniform float near, far, exposure, useAo; uniform vec2 aoTexel;
+      fragmentShader: `varying vec2 uv0; uniform sampler2D frame, ao, depth; uniform float near, far, exposure, useAo, sharp; uniform vec2 aoTexel;
       float lin(vec2 u){ float z = texture2D(depth, u).r * 2. - 1.; return 2. * near * far / (far + near - z * (far - near)); }
       vec3 film(vec3 x){ return clamp(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0., 1.); }
       void main(){
         vec3 c = texture2D(frame, uv0).rgb;
+        float shade = 1.;
         if (useAo > .5) {
           float z = lin(uv0), sum = 0., w = 0.;
           for (int i = -2; i < 2; i++) for (int j = -2; j < 2; j++) {
@@ -77,9 +79,20 @@ export class Pipeline {
             float k = 1. / (.02 + abs(lin(u) - z) / z);
             sum += k * texture2D(ao, u).r; w += k;
           }
-          c *= mix(vec3(.10, .12, .17), vec3(1.), sum / w); // open shade is slightly blue
+          shade = sum / w;
+          c *= mix(vec3(.10, .12, .17), vec3(1.), shade); // open shade is slightly blue
+          shade = mix(.35, 1., shade);
         }
         c = film(max(c, 0.) * exposure);
+        // Sharpen by local contrast (as in contrast adaptive sharpening): crisp
+        // detail without halos, and it makes up for a picture enlarged to the screen.
+        vec2 px = 1. / vec2(textureSize(frame, 0));
+        vec3 n = film(max(texture2D(frame, uv0 + vec2(0., px.y)).rgb, 0.) * exposure), s = film(max(texture2D(frame, uv0 - vec2(0., px.y)).rgb, 0.) * exposure);
+        vec3 e = film(max(texture2D(frame, uv0 + vec2(px.x, 0.)).rgb, 0.) * exposure), w = film(max(texture2D(frame, uv0 - vec2(px.x, 0.)).rgb, 0.) * exposure);
+        n *= shade; s *= shade; e *= shade; w *= shade; // neighbours lie in the same shade
+        float lo = min(min(min(n.g, s.g), min(e.g, w.g)), c.g), hi = max(max(max(n.g, s.g), max(e.g, w.g)), c.g);
+        float k = -sqrt(clamp(min(lo, 1. - hi) / max(hi, .001), 0., 1.)) * sharp;
+        c = clamp((c + k * (n + s + e + w)) / (1. + 4. * k), 0., 1.);
         gl_FragColor = vec4(c, 1.);
         #include <colorspace_fragment>
       }`,
@@ -142,7 +155,7 @@ export class Pipeline {
   }
   render(scene, cam, target = null) {
     const r = this.r;
-    if (this.count++ % this.opts.shadowEvery === 0) r.shadowMap.needsUpdate = true;
+    if (this.count++ % this.opts.shadowEvery === 0 || this.eager) r.shadowMap.needsUpdate = true;
     r.setRenderTarget(this.scene);
     r.render(scene, cam);
     const u = this.aoMat.uniforms;

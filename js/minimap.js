@@ -1,22 +1,24 @@
 // North-up minimap centred on the drone, like the map corner in DJI Fly.
 // The static layer (lake, road, buildings, trees...) is drawn once.
 
-const WORLD = 420; // metres covered by the static layer
-const PPM = 2; // pixels per metre in the static layer
+import { BOUNDS, F1, FIELD, NTU, WIDE } from './place.js';
+
+const WORLD = WIDE ? FIELD : 420; // metres covered by the static layer
+const PPM = F1 ? 1.5 : NTU ? 1.3 : 2; // pixels per metre in the static layer
 
 export class Minimap {
   constructor(canvas, world) {
     this.canvas = canvas;
     this.g = canvas.getContext('2d');
     this.world = world;
-    this.viewMetres = 150; // width shown
+    this.viewMetres = F1 ? 320 : NTU ? 260 : 150; // width shown
     this.base = document.createElement('canvas');
     this.base.width = this.base.height = WORLD * PPM;
     this._drawBase();
   }
 
   _w2b(x, z) {
-    return [(x + WORLD / 2) * PPM, (z + WORLD / 2) * PPM];
+    return [(x - BOUNDS.x + WORLD / 2) * PPM, (z - BOUNDS.z + WORLD / 2) * PPM];
   }
 
   _drawBase() {
@@ -33,7 +35,17 @@ export class Minimap {
       g.fill();
     }
     g.fillStyle = '#69818a';
-    g.fillRect(0, this._w2b(0,75)[1]-6, this.base.width, 12);
+    if (F1) {
+      // the circuit
+      g.strokeStyle = '#8fa7b0';
+      g.lineWidth = 13 * PPM;
+      g.lineJoin = 'round';
+      g.beginPath();
+      for (const { p } of w.race.samples) g.lineTo(...this._w2b(p.x, p.z));
+      g.closePath();
+      g.stroke();
+    } else if (w.sketch) w.sketch(g, (x, z) => this._w2b(x, z), PPM);
+    else g.fillRect(0, this._w2b(0,75)[1]-6, this.base.width, 12);
     // trees (crowns)
     g.fillStyle = '#407469';
     for (const c of w.cylinders) {
@@ -51,12 +63,20 @@ export class Minimap {
       const [x1, y1] = this._w2b(b.max.x, b.max.z);
       g.fillRect(x0, y0, x1 - x0, y1 - y0);
     }
+    for (const q of w.plan ?? []) {
+      const [x, y] = this._w2b(q.x, q.z);
+      g.save();
+      g.translate(x, y);
+      g.rotate(Math.atan2(-q.s, q.c));
+      g.fillRect(-q.hx * PPM, -q.hz * PPM, 2 * q.hx * PPM, 2 * q.hz * PPM);
+      g.restore();
+    }
     // boundary
-    const [cx, cy] = this._w2b(0, 0);
+    const [cx, cy] = this._w2b(BOUNDS.x, BOUNDS.z);
     g.strokeStyle = '#e53935';
     g.lineWidth = 3;
     g.beginPath();
-    g.arc(cx, cy, 250 * PPM, 0, Math.PI * 2);
+    g.arc(cx, cy, BOUNDS.r * PPM, 0, Math.PI * 2);
     g.stroke();
   }
 
@@ -78,7 +98,7 @@ export class Minimap {
     g.drawImage(this.base, bx - half, by - half, half * 2, half * 2, 0, 0, W, H);
     g.strokeStyle='#d8ffff46';
     g.lineWidth=2;
-    for (const radius of [25,50,75]){
+    for (const radius of WIDE ? [50, 100, 150] : [25, 50, 75]){
       g.beginPath();
       g.arc(W/2,H/2,radius*s,0,Math.PI*2);
       g.stroke();

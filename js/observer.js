@@ -7,7 +7,7 @@ export const views = ['fpv', 'chase', 'ground'];
 // cross the central part of the frame before turning the observer's head.
 export class Observer {
   constructor() {
-    this.camera = new THREE.PerspectiveCamera(40, 1, 0.04, 1500);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.05, 1500);
     this.camera.position.set(0, 1.65, 5);
     this.delta = new THREE.Vector3();
     this.reset();

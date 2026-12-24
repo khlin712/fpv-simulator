@@ -1,3 +1,6 @@
+[hidden] {
+  display: none !important;
+}
 :root {
   --accent: #5bf1cd;
   --warn: #ffcb62;

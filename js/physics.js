@@ -1,5 +1,7 @@
 import { defaults, gpsStep, windAt, curve, clamp } from './handling.js';
 import * as THREE from '../vendor/three.module.js';
+import { groundAt } from './place.js';
+import { MODES, craft } from './craft.js';
 
 const G = 9.81;
 const DEG = Math.PI / 180;
@@ -14,53 +16,13 @@ const DEG = Math.PI / 180;
 //     throttle is manual. A real FPV flight-controller mode, not on Neo 2 +
 //     RC-N3 (Neo 2 needs the FPV Remote Controller 3 for manual flight).
 //   M (Manual / Acro): sticks command rotation rates, nothing self-levels.
-export const MODES = {
-  C: {
-    label: 'C 平穩',
-    vmax: 3,
-    vup: 0.5,
-    vdown: 0.5,
-    yawRate: 30,
-    maxTilt: 12,
-    accelK: 1.6,
-    brakeK: 2.0,
-    est: ['vmax', 'yawRate', 'maxTilt', 'accelK', 'brakeK'],
-  },
-  N: {
-    label: 'N 一般',
-    vmax: 8,
-    vup: 3,
-    vdown: 3,
-    yawRate: 90,
-    maxTilt: 25,
-    accelK: 2.2,
-    brakeK: 2.6,
-    est: ['yawRate', 'maxTilt', 'accelK', 'brakeK'],
-  },
-  S: {
-    label: 'S 運動',
-    vmax: 12,
-    vup: 5,
-    vdown: 3,
-    yawRate: 150,
-    maxTilt: 40,
-    accelK: 4.0,
-    brakeK: 3.8,
-    // Sport reacts more directly: the acceleration builds up 1.2× faster
-    // (multiplier on the lab's 加速度變化).
-    jerkK: 1.2,
-    est: ['yawRate', 'maxTilt', 'accelK', 'brakeK'],
-  },
-  A: { label: 'A 自穩', acro: true, angle: true, maxAngle: 45 },
-  M: { label: 'M 手動', acro: true },
-};
+export { MODES };
 
 export class Drone {
   constructor() {
     this.handling = { ...defaults };
     this.up = new THREE.Vector3();
     this.euler = new THREE.Euler();
-    this.radius = 0.13;
     this.mode = 'N';
     // Sport-mode speed multiplier (1 = official Neo 2 spec). Above 1 the
     // top speed and the max tilt both grow, so it also accelerates harder.
@@ -74,6 +36,17 @@ export class Drone {
       dragQuad: 0.035,
     };
     this.reset(new THREE.Vector3(0, this.radius, 0), 0);
+  }
+
+  get radius() {
+    return craft.radius;
+  }
+  ground(x, z) {
+    return groundAt(x, z);
+  }
+  // height of the body when it stands on the ground right here
+  get rest() {
+    return this.ground(this.pos.x, this.pos.z) + this.radius;
   }
 
   reset(pos, yaw) {
@@ -90,7 +63,7 @@ export class Drone {
     this.waitForCenter = false;
     this.armed = false;
     this.crashed = false;
-    this.onGround = pos.y <= this.radius;
+    this.onGround = pos.y <= this.ground(pos.x, pos.z) + this.radius;
     this.landing = false;
     this.throttleOut = 0; // 0..1 for sound / HUD
     this.landedTimer = 0;
@@ -171,7 +144,7 @@ export class Drone {
   get maxTilt() {
     const m = MODES[this.mode];
     if (this.mode !== 'S' || this.sportMul === 1) return m.maxTilt;
-    return Math.min(55, Math.atan(Math.tan(m.maxTilt * DEG) * this.sportMul) / DEG);
+    return Math.min(craft.tiltCap, Math.atan(Math.tan(m.maxTilt * DEG) * this.sportMul) / DEG);
   }
 
   get isAcro() {
@@ -182,7 +155,7 @@ export class Drone {
   // Keep this state in the physics snapshot so a rewind cannot cut thrust.
   requestStop() {
     if (!this.armed || this.crashed) return;
-    if (!this.isAcro && this.pos.y > this.radius) {
+    if (!this.isAcro && this.pos.y > this.rest) {
       this.landing = !this.landing;
       this.landedTimer = 0;
       return;
@@ -199,13 +172,13 @@ export class Drone {
     if (this.crashed) return;
     if (!this.armed) {
       this.throttleOut = 0;
-      if (this.pos.y > this.radius) {
+      if (this.pos.y > this.rest) {
         this.onGround = false;
         // motors off in the air: free fall
         this.vel.y -= G * dt;
         this.pos.addScaledVector(this.vel, dt);
-        if (this.pos.y <= this.radius) {
-          this.pos.y = this.radius;
+        if (this.pos.y <= this.rest) {
+          this.pos.y = this.rest;
           this.onGround = true;
           if (this.vel.y < -4.5) this.crash('空中關閉馬達，摔機');
           this.vel.set(0, 0, 0);
@@ -240,7 +213,7 @@ export class Drone {
       }
     }
     // Sitting on the ground without throttle: sticks other than throttle do nothing
-    const grounded = this.pos.y <= this.radius + 0.02;
+    const grounded = this.pos.y <= this.rest + 0.02;
     if (grounded && this.isAcro && this.acro.centerHover && sticks.throttle <= 0) {
       this.motion.thrust = Math.min(this.motion.thrust, G / (1 + this.handling.ground));
     }
@@ -256,7 +229,7 @@ export class Drone {
     this.pos.addScaledVector(this.vel, dt);
 
     // ground
-    if (this.pos.y <= this.radius) {
+    if (this.pos.y <= this.rest) {
       const impact = -this.vel.y;
       const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.quat);
       const hSpeed = Math.hypot(this.vel.x, this.vel.z);
@@ -264,7 +237,7 @@ export class Drone {
       // over if it touches down tilted or still moving fast, so treat that
       // as a crash instead of letting it slide along the grass.
       const hardHit = impact > 4.5 || (this.isAcro && (impact > 2.5 || up.y < 0.8 || hSpeed > 4));
-      this.pos.y = this.radius;
+      this.pos.y = this.rest;
       if (hardHit) {
         this.crash('撞地');
         return;
@@ -365,8 +338,8 @@ export class Drone {
     this.throttleOut = state.thrust / (a.twr * G);
     const up = this.up.set(0, 1, 0).applyQuaternion(this.quat);
     const ground =
-      (this.pos.y <= this.radius + 0.02 && s.throttle <= 0 ? 0 : h.ground) *
-      Math.max(0, 1 - (this.pos.y - this.radius) / 0.6) ** 2;
+      (this.pos.y <= this.rest + 0.02 && s.throttle <= 0 ? 0 : h.ground) *
+      Math.max(0, 1 - (this.pos.y - this.rest) / 0.6) ** 2;
     const wash = h.wash * clamp(-this.vel.y / 6, 0, 1) * Math.sin(state.time * 43);
     const acc = up.multiplyScalar(state.thrust * (1 + ground + wash));
     acc.y -= G;

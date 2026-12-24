@@ -152,8 +152,9 @@
 #btnState,#padState {margin-top:8px;color:#cddaea;overflow-wrap:anywhere}
 #captures a {color:#76eace}
 #captures {max-height:160px;overflow:auto}
+  #loading { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #0f1418; color: #e8eef2; font: 500 17px/1.4 system-ui, sans-serif; }
 </style>
-<link rel="stylesheet" href="flight.css?v=20261221-p2">
+<link rel="stylesheet" href="flight.css?v=20261224-g4">
 </head>
 <body>
   <!-- Safari notice: shown only in Safari (no Web Serial, so the RC-N3 cannot connect) -->
@@ -184,6 +185,7 @@
       };
     })();
   </script>
+<div id="loading" role="status">載入場景…</div>
 <div id="app"></div>
 
 <!-- DJI HUD -->
@@ -205,7 +207,7 @@
 <div id="center" class="hud"></div>
 <div id="crosshair" class="hud opt">+</div>
 <div id="groundInfo" class="hud opt" hidden></div>
-<div class="hud opt" id="orientation" hidden><b>機左紅單紋</b>　<span style="color:#ff9742">橘色機尾</span>　<b>機右綠雙紋</b></div>
+<div class="hud opt" id="orientation" hidden><b>機左紅單紋</b>　<span style="color:#ff9742"><span class="tailname">橘色機尾</span></span>　<b>機右綠雙紋</b></div>
 <div id="pointer" class="hud opt"><div class="ring"></div><div class="arrow"></div><div class="mark"></div><div class="behind"></div></div>
 <div id="sticks" class="hud opt">
   <div class="stick" id="stickL"><div class="dot"></div></div>
@@ -231,6 +233,18 @@
   </header>
 
   <section class="tab" data-tab="practice">
+    <div class="group"><div class="glabel">場地</div><div class="seg wide" id="placeSeg"></div></div>
+    <div class="group" id="raceGroup" hidden>
+      <div class="glabel">賽車速度</div>
+      <div class="seg wide" id="raceSeg">
+        <button data-v="match">配合機型</button>
+        <button data-v="30">30%</button>
+        <button data-v="50">50%</button>
+        <button data-v="75">75%</button>
+        <button data-v="100">真實</button>
+      </div>
+      <div class="note"><span id="raceNow"></span>「配合機型」會跟著你選的機型和飛行模式調整，讓你追得上；百分比是真實比賽速度的比例。</div>
+    </div>
     <div id="taskSeg" class="tasks"></div>
     <div class="taskinfo">
       <div class="note" id="taskDesc"></div>
@@ -241,6 +255,12 @@
 
   <section class="tab" data-tab="flight">
     <div class="group">
+      <div class="glabel">機型</div>
+      <div class="seg wide" id="craftSeg"></div>
+      <div class="note" id="craftNote" hidden>真的 DJI FPV 不支援 RC-N3，要用它自己的 FPV 遙控器；這裡讓你用 N3 練同樣的速度與慣性。遙控器的 C 檔在這台等於 N 檔。</div>
+      <label class="check" id="levelRow" hidden><input type="checkbox" id="levelView"> 畫面保持水平（真機是單軸雲台，側飛時畫面會跟著傾斜）</label>
+    </div>
+    <div class="group">
       <div class="glabel">飛行模式</div>
       <div class="seg wide" id="modeSeg">
         <button data-v="C">C<small>平穩</small></button>
@@ -250,13 +270,13 @@
         <button data-v="M">M<small>手動</small></button>
       </div>
       <details class="help"><summary>模式說明</summary>
-        <div class="note">C/N/S 依照 DJI Neo 2 官方規格：放開搖桿自動煞車、定點懸停。<br>
+        <div class="note">C/N/S 的速度依照 DJI 官方規格：放開搖桿自動煞車、定點懸停。<br>
         C／N／S 在空中按空白鍵會先減速再降落，再按一次或推升可取消。也可自行下降，落地後油門保持最低 1 秒停槳。<br>
         A 自穩（FPV Angle 模式）：會自動回正，但油門要自己控制，鏡頭跟著機身傾斜。M 手動（Acro）：完全手動。A／M 的空白鍵會立即停槳。<br>
         真機 Neo 2 搭 RC-N3 沒有 A/M 模式，要換 FPV 遙控器 3 才能手動飛；這兩個是為之後升級做準備。</div>
       </details>
     </div>
-    <div class="group">
+    <div class="group" id="sportGroup">
       <div class="glabel">S 模式速度倍率</div>
       <div class="slider"><input type="range" id="sportMul" min="1" max="2" step="0.1"><span class="val mono" id="sportMulV"></span></div>
       <div class="note" id="sportNote"></div>
@@ -315,6 +335,9 @@
       <div class="glabel">視野角</div>
       <div class="slider"><input type="range" id="fov" min="35" max="150" step="1"><span class="val mono" id="fovV"></span></div>
     </div>
+    <details class="group fold"><summary>資料來源</summary>
+      <div class="note">賽道中心線：f1-circuits（MIT，© Tomislav Bacinger）。地形高度：NASA SRTM（AWS Terrain Tiles）。校園的建築輪廓、道路、水池與樹木位置：© OpenStreetMap 貢獻者（ODbL）。材質與天空：Poly Haven（CC0）。看台、建築外觀、樹木與城市為自行設計，非官方產品。</div>
+    </details>
   </section>
 
   <section class="tab" data-tab="remote">
@@ -372,8 +395,8 @@
 </div>
 <script>
   // Use one revision across the local module graph, including nested imports.
-  const revision = '20261223-a9';
-  const modules = 'airframe bench capture controls display foliage gateguide handling history input lab landscape main merge minimap missions observer physics pipeline quality racetrack rc remote-buttons remote-panel scenery sim-return surfaces trail venues world'.split(' ');
+  const revision = '20261224-g4';
+  const modules = 'airframe airframe-fpv bench campus capture craft controls display foliage gateguide handling history input kit lab landscape main merge minimap missions observer physics pipeline quality racetrack circuit place rc remote-buttons remote-panel scenery sim-return surfaces trail venues world'.split(' ');
   const map = document.createElement('script');
   map.type = 'importmap';
   map.textContent = JSON.stringify({ imports: Object.fromEntries(modules.map(name => {

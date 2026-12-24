@@ -10,6 +10,11 @@ A free practice simulator for the DJI Neo 2, flown with the RC-N3 remote (or the
 - Gate races Lv1–Lv7, waypoint route, figure eight, brake and slalom drills, orbit and dolly shots
 - RC-N3 over USB-C via Web Serial (Chrome or Edge on a desktop)
 
+- Two aircraft: DJI Neo 2, and DJI FPV (27 m/s in S, about 39 m/s in M). The real DJI FPV does not work with the RC-N3; the simulator lets you practise its speed with it
+- Three places: the training field, the Interlagos circuit at 1:1 with its real 43 m of relief, and the campus of National Taiwan University at 1:1 (building outlines, roads, ponds and royal palms from OpenStreetMap). The race cars' speed can be matched to the aircraft or set to 30 / 50 / 75 / 100 % of the real pace
+
 Keyboard: `Space` arm / land, `W S` up / down, `A D` yaw, arrow keys to fly, `Tab` settings.
 
 The `mac-app/` folder builds a standalone Electron app for macOS (`bash mac-app/build.sh`).
+
+Data: circuit centre line from [f1-circuits](https://github.com/bacinger/f1-circuits) (MIT, © Tomislav Bacinger), campus outlines © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL), heights from NASA SRTM via [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/), materials from [Poly Haven](https://polyhaven.com) (CC0). See `assets/CREDITS.txt`. Not affiliated with DJI, Formula 1 or National Taiwan University.

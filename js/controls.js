@@ -1,3 +1,4 @@
+import { craft } from './craft.js';
 // Stick shaping, simulated control-link delay, camera optics and the gimbal.
 import { clamp, curve, approach } from './handling.js';
 
@@ -78,13 +79,14 @@ export function moveGimbal(g, d, wheel, dt) {
   const h = d.handling;
   if (d.isAcro) return;
   if (Math.abs(wheel) > 0.01) g.destination = null; // the wheel cancels an auto-move
+  if (g.destination != null) g.destination = Math.max(g.destination, craft.gimbal[0] * DEG);
   const auto = g.destination != null;
   const maxSpeed = h.gSpeed * DEG;
   const targetRate = auto ? clamp((g.destination - g.gimbal) * 7, -maxSpeed, maxSpeed) : wheel * maxSpeed;
   g.gRate =
     (g.gRate || 0) + (targetRate - (g.gRate || 0)) * (1 - Math.exp((-dt * 1000) / Math.max(1, h.gSmooth)));
   const prev = g.gimbal;
-  g.gimbal = clamp(prev + g.gRate * dt, -90 * DEG, 70 * DEG);
+  g.gimbal = clamp(prev + g.gRate * dt, craft.gimbal[0] * DEG, craft.gimbal[1] * DEG);
   const arrived =
     (g.destination - prev) * (g.destination - g.gimbal) <= 0 || Math.abs(g.destination - g.gimbal) < 0.001;
   if (auto && arrived) {
@@ -100,7 +102,8 @@ export function moveGimbal(g, d, wheel, dt) {
   g.compPitch = approach(g.compPitch || 0, clamp(g.gimbal - d.tiltPitch, -130 * DEG, 110 * DEG), dt * 1500 * DEG);
   g.compRoll = approach(
     g.compRoll || 0,
-    clamp(-d.tiltRoll, -h.compensation * DEG, h.compensation * DEG),
+    // a one-axis gimbal (DJI FPV) lets the horizon tilt with the body
+    craft.banks && !d.levelView ? 0 : clamp(-d.tiltRoll, -h.compensation * DEG, h.compensation * DEG),
     dt * 1500 * DEG,
   );
 }

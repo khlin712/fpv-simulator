@@ -1,0 +1,43 @@
+Neo FPV - data and materials from others
+
+Circuit centre line (assets/interlagos.bin)
+  f1-circuits by Tomislav Bacinger, https://github.com/bacinger/f1-circuits
+  Licence text below.
+
+Terrain heights (assets/interlagos.bin)
+  NASA SRTM, through the Terrain Tiles on AWS
+  https://registry.opendata.aws/terrain-tiles/
+
+Photographed materials and sky
+  Poly Haven, https://polyhaven.com (CC0)
+
+This is not an official Formula 1, DJI or Autodromo de Interlagos product.
+
+----------------------------------------------------------------------
+Copyright (c) 2019-2025 Tomislav Bacinger
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+assets/ntu.json (National Taiwan University campus)
+  Building outlines, roads, lawns, water and trees:
+  (c) OpenStreetMap contributors, Open Database License (ODbL) 1.0
+  https://www.openstreetmap.org/copyright
+  This derived file is available under the same licence; it is made by
+  art/campus.py. Heights that the map does not give are estimates. Fronts,
+  roofs and landmark details are modelled freely. Not affiliated with NTU.

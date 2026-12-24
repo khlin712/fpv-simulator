@@ -26,7 +26,7 @@ rm -f "$RES/default_app.asar"
 mkdir -p "$RES/app/web"
 cp "$HERE/main.js" "$HERE/package.json" "$RES/app/"
 cp "$SRC/index.html" "$SRC/flight.css" "$RES/app/web/"
-cp -R "$SRC/js" "$SRC/vendor" "$RES/app/web/"
+cp -R "$SRC/js" "$SRC/vendor" "$SRC/assets" "$RES/app/web/"
 
 echo "3/5 icon"
 ICONSET="$(mktemp -d)/icon.iconset"

@@ -1,4 +1,6 @@
+import { BOUNDS, F1, FIELD, NTU } from './place.js';
 import * as THREE from '../vendor/three.module.js';
+import { photo } from './kit.js';
 
 // Procedural surface detail shared by the whole world: a tileable noise
 // texture, a baked top-down map of the field (ground cover, contact shade and
@@ -7,7 +9,7 @@ import * as THREE from '../vendor/three.module.js';
 // Direction towards the sun. Low and from the left of the default heading, so
 // every object shows a lit side, a shaded side and a long shadow.
 export const SUN = new THREE.Vector3(-0.68, 0.6, 0.42).normalize();
-export const FIELD = 520; // metres covered by the baked map, centred on home
+export { FIELD };
 
 function noiseTexture(size = 256) {
   const layer = (seed, freqs) => {
@@ -76,9 +78,25 @@ export const shared = {
   uField: { value: blank }, // R ground cover, G solid near the ground, B sun shadow
   uShadowAt: { value: new THREE.Vector3(0, 0, 80) }, // x, z, radius of the live shadow map
   uTime: { value: 0 },
+  uHigh: { value: null }, // height of the ground (places with hills)
+  uPlan: { value: null }, // campus: R asphalt, G lawn, B court
 };
 
+const n2 = (v) => v.toFixed(1);
 export const GLSL_FIELD = `
+vec2 fieldUv(vec2 p){ return (p - vec2(${n2(BOUNDS.x)}, ${n2(BOUNDS.z)})) / ${n2(FIELD)} + .5; }
+${
+  F1
+    ? `uniform sampler2D uHigh;
+float groundAt(vec2 p){ return texture2D(uHigh, ((p - vec2(${n2(BOUNDS.x)}, ${n2(BOUNDS.z)})) / 5. + 152.5) / 305.).r; }
+float cityAt(vec2 p){ return texture2D(uHigh, ((p - vec2(${n2(BOUNDS.x)}, ${n2(BOUNDS.z)})) / 5. + 152.5) / 305.).g; }`
+    : NTU
+      ? `uniform sampler2D uPlan;
+float groundAt(vec2 p){ return 0.; }
+vec3 planAt(vec2 p){ vec2 u = fieldUv(p); return u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1. ? vec3(0.) : texture2D(uPlan, u).rgb; }
+float cityAt(vec2 p){ return 1. - smoothstep(.55, .85, planAt(p).g); }`
+      : 'float groundAt(vec2 p){ return 0.; } float cityAt(vec2 p){ return 0.; }'
+}
 uniform sampler2D uNoise;
 uniform sampler2D uField;
 uniform vec3 uShadowAt;
@@ -86,9 +104,9 @@ uniform float uTime;
 vec3 fieldColor(vec2 p){
   vec4 a = texture2D(uNoise, p * .0047);
   vec4 b = texture2D(uNoise, p * .027 + .37);
-  vec3 c = mix(vec3(.050,.105,.020), vec3(.098,.150,.034), b.r);
+  vec3 c = mix(vec3(.046,.074,.019), vec3(.092,.116,.034), b.r);
   float dry = smoothstep(.46, .78, a.r * .62 + b.g * .38);
-  c = mix(c, vec3(.190,.170,.066), dry * .62);
+  c = mix(c, vec3(.180,.150,.072), dry * .60);
   return c * (.82 + .36 * a.a);
 }
 float cloudShade(vec2 p){
@@ -107,85 +125,186 @@ vec3 sfBump(vec3 pos, vec3 n, float h){
   return normalize(abs(det) * n - g);
 }
 float farShade = 1.;
+float leanBy(vec2 n, float k, vec3 u, vec3 v, inout vec3 tilt){ n = n * 2. - 1.; tilt += (u * n.x + v * n.y) * k; return 0.; }
 `;
 
-// Shading that depends on the kind of surface. Sets diffuseColor and h (metres).
+// Shading that depends on the kind of surface. Sets diffuseColor, h (relief in
+// metres) and tilt (extra lean of the surface, in world axes).
+// px(u, k) reads the photographed material at u and leans by its relief;
+// TONE is that photo's average colour, so photo / TONE keeps a painted colour.
+const average = {
+  grass: [0.24, 0.177, 0.0754], gravel: [0.261, 0.1423, 0.0627], asphalt: [0.0125, 0.0105, 0.009], rock: [0.2123, 0.1306, 0.0727],
+  tile: [0.2375, 0.0636, 0.0165], slate: [0.1249, 0.1293, 0.1259], plaster: [0.3965, 0.3567, 0.3419], brick: [0.1159, 0.0673, 0.0534],
+  planks: [0.0705, 0.0486, 0.0358], bark: [0.1171, 0.0734, 0.0419], concrete: [0.0878, 0.0888, 0.0836], metal: [0.0904, 0.2109, 0.0662], soil: [0.0753, 0.0369, 0.0133],
+};
 const KIND = {
-  plain: `
+  plain: { code: `
     float g = texture2D(uNoise, uv * .9).g, l = texture2D(uNoise, uv * .11).r;
-    diffuseColor.rgb *= .80 + .16 * g + .24 * l;
-    h = .002 * texture2D(uNoise, uv * 1.7).b;`,
-  siding: `
-    float b = fract(wp.y / .19);
+    diffuseColor.rgb *= .84 + .12 * g + .18 * l;
+    h = .002 * texture2D(uNoise, uv * 1.7).b;` },
+  plaster: { tex: 'plaster', code: `
+    vec3 p = px(uv * .42, .55) / TONE;
+    float streak = texture2D(uNoise, vec2(uv.x * .7, uv.y * .05)).r, l = texture2D(uNoise, uv * .13).r;
+    diffuseColor.rgb *= p * (.80 + .16 * streak + .16 * l);` },
+  brick: { tex: 'brick', code: `
+    vec3 p = px(uv * .95, 1.1);
+    diffuseColor.rgb *= p * 1.55 * (.80 + .4 * texture2D(uNoise, uv * .12).r);` },
+  siding: { tex: 'planks', code: `
+    float row = floor(wp.y / .19), b = fract(wp.y / .19);
     float near = 1. - smoothstep(.015, .06, fw);
-    float g = textureLod(uNoise, vec2(uv.x * .012, floor(wp.y / .19) * .173), 0.).g;
-    float streak = texture2D(uNoise, vec2(uv.x * .8, uv.y * .06)).r;
+    vec3 p = px(vec2(uv.y * .55 + row * .37, uv.x * .28 + row * .61), .25) / TONE;
     if (abs(wn.y) < .5) {
       // each board leans out at its lower edge and shades the one below
       float gap = smoothstep(0., .05 + 1.5 * fw, b) * (1. - .75 * smoothstep(.80, 1., b));
-      diffuseColor.rgb *= mix(.84, .42 + .55 * gap, near) * (.82 + .14 * g + .16 * streak);
-      tilt = vec3(0., -.16 * near, 0.);
-    }`,
-  tile: `
-    float row = wp.y / .16;
-    float across = (abs(wn.x) > abs(wn.z) ? wp.z : wp.x) / .34 + .5 * mod(floor(row), 2.);
-    float near = 1. - smoothstep(.02, .09, fw);
-    float id = textureLod(uNoise, vec2(floor(across) * .137, floor(row) * .219), 0.).g;
-    float gap = smoothstep(0., .16, fract(row)) * smoothstep(0., .07, fract(across));
-    diffuseColor.rgb *= mix(.92, (.62 + .72 * id) * mix(.42, 1., gap), near) * (.84 + .3 * texture2D(uNoise, wp.xz * .13).r);
-    tilt = vec3(wn.x, 0., wn.z) * .22 * near;`,
-  rock: `
-    vec4 a = texture2D(uNoise, uv * .085), b = texture2D(uNoise, uv * .43);
-    float strata = texture2D(uNoise, vec2(wp.y * .19 + a.r * .22, .31)).r;
-    float cracks = smoothstep(.02, .16, abs(b.r - .5));
-    diffuseColor.rgb *= (.58 + .55 * strata) * (.66 + .5 * b.g) * mix(.62, 1., cracks);
-    float moss = smoothstep(.55, .95, wn.y + .5 * (a.a - .5));
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.075,.105,.028), moss * .55);
-    h = (.34 * a.g + .10 * b.r + .04 * cracks + .16 * strata) * (1. - smoothstep(.12, .5, fw));`,
-  bark: `
-    float ang = atan(wn.z, wn.x);
-    float f = texture2D(uNoise, vec2(ang * .8, wp.y * .22)).b;
-    diffuseColor.rgb *= .45 + .9 * f;
-    h = .03 * f;`,
-  dirt: `
-    vec4 a = texture2D(uNoise, wp.xz * .07), b = texture2D(uNoise, wp.xz * .61), c = texture2D(uNoise, wp.xz * 3.1);
-    diffuseColor.rgb *= (.62 + .34 * a.r + .30 * b.g) * (.78 + .44 * c.b);
-    h = .05 * b.r + .012 * c.b;`,
-  asphalt: `
-    vec4 a = texture2D(uNoise, wp.xz * .045), c = texture2D(uNoise, wp.xz * 4.3);
-    diffuseColor.rgb *= (.72 + .5 * a.r) * (.80 + .40 * c.b);
-    h = .003 * c.b;`,
-  hedge: `
+      diffuseColor.rgb *= mix(vec3(1.), p, .30) * mix(.86, .45 + .55 * gap, near) * (.86 + .2 * texture2D(uNoise, uv * .3).r);
+      tilt.y -= .16 * near;
+    }`, },
+  planks: { tex: 'planks', code: `
+    vec3 p = px(uv * .52, .8) / TONE;
+    diffuseColor.rgb *= p * (.80 + .4 * texture2D(uNoise, uv * .21).r);` },
+  beam: { tex: 'planks', code: `
+    vec2 q = (an.y > .7 || an.x > an.z ? uv.yx : uv.xy) * vec2(1.7, .6);
+    vec3 p = px(q, .4) / TONE;
+    diffuseColor.rgb *= mix(vec3(1.), p, .8) * (.80 + .4 * texture2D(uNoise, uv * .7).r);` },
+  tile: { tex: 'tile', code: `
+    bool alongZ = abs(wn.x) > abs(wn.z);
+    vec2 q = vec2(alongZ ? wp.z : wp.x, (alongZ ? wp.x : wp.z) / max(an.y, .3)) * .33;
+    vec3 p = texture2D(uTexC, q).rgb, r = texture2D(uTexN, q).rgb * 2. - 1.;
+    vec3 along = alongZ ? vec3(0., 0., 1.) : vec3(1., 0., 0.);
+    tilt = along * r.x * 1.2;
+    diffuseColor.rgb *= p * 1.25 * (.72 + .5 * texture2D(uNoise, wp.xz * .13).r);` },
+  slate: { tex: 'slate', code: `
+    bool alongZ = abs(wn.x) > abs(wn.z);
+    vec2 q = vec2(alongZ ? wp.z : wp.x, (alongZ ? wp.x : wp.z) / max(an.y, .3)) * .42;
+    vec3 p = texture2D(uTexC, q).rgb, r = texture2D(uTexN, q).rgb * 2. - 1.;
+    tilt = (alongZ ? vec3(0., 0., 1.) : vec3(1., 0., 0.)) * r.x * .8;
+    diffuseColor.rgb *= p / TONE * (.72 + .5 * texture2D(uNoise, wp.xz * .13).r);` },
+  rock: { tex: 'rock', code: `
+    vec3 w = pow(an, vec3(5.)); w /= w.x + w.y + w.z;
+    vec3 p = vec3(0.), r = vec3(0.);
+    if (w.x > .04) { p += w.x * texture2D(uTexC, wp.zy * .21).rgb; vec2 n2 = texture2D(uTexN, wp.zy * .21).xy * 2. - 1.; r += w.x * vec3(0., n2.y, n2.x); }
+    if (w.y > .04) { p += w.y * texture2D(uTexC, wp.xz * .21).rgb; vec2 n2 = texture2D(uTexN, wp.xz * .21).xy * 2. - 1.; r += w.y * vec3(n2.x, 0., n2.y); }
+    if (w.z > .04) { p += w.z * texture2D(uTexC, wp.xy * .21).rgb; vec2 n2 = texture2D(uTexN, wp.xy * .21).xy * 2. - 1.; r += w.z * vec3(n2.x, n2.y, 0.); }
+    tilt = r * 1.25;
+    p = mix(vec3(dot(p, vec3(.36, .44, .2))), p, .42);
+    vec4 a = texture2D(uNoise, uv * .085);
+    float strata = texture2D(uNoise, vec2(wp.y * .16 + a.r * .22, .31)).r;
+    diffuseColor.rgb *= p / .150 * (.62 + .60 * strata) * (.80 + .36 * a.g);
+    float moss = smoothstep(.62, .95, wn.y + tilt.y * .3 + .7 * (a.a - .5));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.070,.085,.028) * (.6 + p.g * 4.), moss * .7);` },
+  bark: { tex: 'bark', code: `
+    vec2 q = vec2(atan(wn.z, wn.x) * .32, wp.y * .62);
+    vec3 p = texture2D(uTexC, q, -.8).rgb;
+    float f = texture2D(uTexN, q, -.8).x * 2. - 1.;
+    tilt = normalize(vec3(-wn.z, 0., wn.x)) * f * .8;
+    diffuseColor.rgb *= p / TONE;` },
+  dirt: { tex: 'gravel', code: `
+    vec4 a = texture2D(uNoise, wp.xz * .07), b = texture2D(uNoise, wp.xz * .61);
+    vec3 p = px(wp.xz * .55, .8) / TONE, q = texture2D(uTexC, wp.xz * .13 + .4).rgb / TONE;
+    diffuseColor.rgb *= p * mix(vec3(1.), q, .5) * (.70 + .34 * a.r + .22 * b.g);
+    h = .05 * b.r;` },
+  soil: { tex: 'soil', code: `
+    vec3 p = px(wp.xz * .4, 1.) / TONE;
+    diffuseColor.rgb *= p * (.75 + .5 * texture2D(uNoise, wp.xz * .06).r);
+    h = .16 * abs(fract(wp.z / 2.2 + .27) - .5);` },
+  asphalt: { tex: 'asphalt', gloss: 0.22, code: `
+    vec4 a = texture2D(uNoise, wp.xz * .045), b = texture2D(uNoise, wp.xz * .4);
+    vec3 p = px(wp.xz * .9, .9) / TONE;
+    diffuseColor.rgb *= mix(vec3(1.), p, .85) * (.72 + .42 * a.r + .16 * b.g);
+    gloss *= .5 + a.r;` },
+  // race track: uv = metres from the racing line and along the lap
+  track: { tex: 'asphalt', gloss: 0.3, attr: 'vec2 vRoad', code: `
+    vec4 a = texture2D(uNoise, wp.xz * .021), b = texture2D(uNoise, wp.xz * .4), c = texture2D(uNoise, vec2(vRoad.x * .31, vRoad.y * .006));
+    vec3 p = px(wp.xz * .9, .9) / TONE;
+    diffuseColor.rgb = vec3(.150,.147,.142) * mix(vec3(1.), p, .8) * (.80 + .34 * a.r + .14 * b.g);
+    // sheets of newer and older tarmac, with a joint between the paving lanes
+    float sheet = floor(vRoad.y / 97.) + floor(vVert / 4.4) * 7.;
+    diffuseColor.rgb *= .92 + .16 * fract(sin(sheet * 12.99) * 43.7);
+    float joint = abs(fract(vVert / 4.4) - .5);
+    diffuseColor.rgb *= 1. - .35 * smoothstep(.492 - fw * .1, .498, joint) * (1. - smoothstep(.02, .12, fw));
+    // rubber laid down by the tyres: two dark bands on the line, streaks around it
+    float tyre = abs(abs(vRoad.x) - .78);
+    float rubber = .50 * exp(-tyre * tyre * 3.4) + .30 * exp(-vRoad.x * vRoad.x * .16);
+    rubber *= .75 + .5 * c.r;
+    float skid = smoothstep(.52, .82, c.g) * smoothstep(.35, .7, a.b) * exp(-vRoad.x * vRoad.x * .10);
+    diffuseColor.rgb *= 1. - clamp(rubber + .35 * skid, 0., .72);
+    gloss *= .4 + rubber + a.r * .5;` },
+  concrete: { tex: 'concrete', gloss: 0.05, code: `
+    vec4 a = texture2D(uNoise, uv * .05), b = texture2D(uNoise, uv * .7);
+    vec3 p = px(uv * .4, .8) / TONE;
+    vec2 joint = abs(fract(wp.xz / 5.) - .5);
+    float slab = an.y > .7 ? smoothstep(.494 - fw * .1, .4985, max(joint.x, joint.y)) : 0.;
+    diffuseColor.rgb *= p * (.72 + .36 * a.r + .16 * b.g) * (1. - .55 * slab);` },
+  metal: { tex: 'concrete', gloss: 0.10, code: `
+    vec3 p = px(uv * .5, .3) / TONE;
+    float streak = texture2D(uNoise, vec2(uv.x * 1.3, uv.y * .10)).g, m = texture2D(uNoise, uv * .31).g;
+    float rust = smoothstep(.66, .86, m * .62 + streak * .40);
+    diffuseColor.rgb *= mix(vec3(1.), p, .5) * (.80 + .26 * streak);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.15,.062,.028) * p, rust * .8);
+    gloss *= 1. - rust;` },
+  hedge: { code: `
     vec4 a = texture2D(uNoise, uv * .5), b = texture2D(uNoise, uv * 2.3);
     diffuseColor.rgb *= .30 + .55 * a.g + .75 * b.b;
-    h = .10 * a.g + .05 * b.b;`,
-  corrugated: `
-    float x = abs(wn.y) > .7 ? wp.x : uv.x;
-    float w = .5 + .5 * sin(x * 22.);
-    float near = 1. - smoothstep(.03, .13, fw);
-    float rust = smoothstep(.60, .84, texture2D(uNoise, uv * .23).g);
-    diffuseColor.rgb *= mix(.80, .62 + .38 * w, near) * (.80 + .3 * texture2D(uNoise, uv * .4).r);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.13,.055,.025), rust * .55);
-    h = near * .035 * w;`,
-  ground: `
+    h = .10 * a.g + .05 * b.b;` },
+  ground: { tex: 'grass', code: `
     vec3 field = fieldColor(wp.xz);
     vec4 b = texture2D(uNoise, wp.xz * .19), c = texture2D(uNoise, wp.xz * 1.13), d = texture2D(uNoise, wp.xz * 5.7);
+    vec3 p = px(wp.xz * .47, .9) / TONE, q = texture2D(uTexC, wp.xz * .113 + .3).rgb / TONE;
     float tuft = .5 * c.g + .5 * d.b;
-    diffuseColor.rgb = field * (.50 + .42 * b.r + .62 * tuft);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.135,.098,.058) * (.6 + .7 * d.b), smoothstep(.70, .82, b.g * .55 + c.r * .45));
-    h = 2.4 * texture2D(uNoise, wp.xz * .0113).r + .22 * b.r + .05 * c.g + .012 * d.b;`,
+    vec3 turf = mix(vec3(dot(p, vec3(.3, .5, .2))), p, .45) * mix(vec3(1.), q, .5);
+    // clumps: at a distance the photo averages out, so the noise carries the texture
+    vec4 e = texture2D(uNoise, wp.xz * .52 + .2);
+    float clump = smoothstep(.30, .70, .55 * e.g + .45 * c.b);
+    diffuseColor.rgb = field * turf * (.50 + .30 * b.r + .30 * tuft + .34 * clump);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.120,.088,.054) * p, .8 * smoothstep(.70, .82, b.g * .55 + c.r * .45));
+    ${
+      F1
+        ? `float city = smoothstep(.3, .7, cityAt(wp.xz));
+    // yards of worn concrete and red earth between the houses
+    vec3 yard = mix(vec3(.135,.130,.122), vec3(.150,.088,.055), smoothstep(.50, .66, b.r)) * (.62 + .45 * c.g + .3 * e.r);
+    diffuseColor.rgb = mix(diffuseColor.rgb, yard, city * smoothstep(.30, .42, b.g + .25 * e.b));`
+        : NTU
+          ? `vec3 plan = smoothstep(.36, .64, planAt(wp.xz));
+    float lawn = plan.g;
+    diffuseColor.rgb *= vec3(.84, 1., .8);
+    vec4 big = texture2D(uNoise, wp.xz * .021);
+    // paving: worn slabs, damp and dusty places
+    vec2 slab = abs(fract(wp.xz / vec2(.6, .4)) - .5);
+    float joint = smoothstep(.455, .49, max(slab.x, slab.y)) * (1. - smoothstep(.01, .05, fw));
+    float tone = fract(sin(dot(floor(wp.xz / vec2(.6, .4)), vec2(12.99, 78.23))) * 43758.5);
+    vec3 pave = mix(vec3(.150,.144,.132), vec3(.190,.172,.148), big.g) * (.74 + .3 * b.r + .16 * c.g + .12 * tone * (1. - smoothstep(.02, .15, fw))) * (1. - .45 * joint);
+    vec3 tar = vec3(.088,.087,.086) * (.70 + .34 * big.r + .18 * c.g + .16 * d.b);
+    vec3 court = plan.r * plan.b > .5 ? vec3(.30,.085,.055) * (.8 + .3 * c.g) : vec3(.045,.135,.105) * (.78 + .3 * b.r + .14 * c.g);
+    vec3 firm = mix(mix(pave, tar, plan.r), court, plan.b);
+    diffuseColor.rgb = mix(firm, diffuseColor.rgb, lawn);`
+          : ''
+    }
+    h = 2.4 * texture2D(uNoise, wp.xz * .0113).r + .20 * b.r + .04 * c.g + .008 * d.b;${NTU ? 'h *= .08 + .92 * lawn; tilt *= .15 + .85 * lawn;' : ''}` },
 };
+KIND.corrugated = KIND.metal;
+const indoor = '.92, .80, .66';
+KIND.roomwall = { ...KIND.plaster, indoor };
+KIND.roomfloor = { ...KIND.planks, indoor, code: KIND.planks.code + ' diffuseColor.rgb *= vec3(.55, .62, .70);' };
+KIND.lawn = { tex: 'grass', code: KIND.ground.code.replace('fieldColor(wp.xz)', 'diffuseColor.rgb').replace(/diffuseColor.rgb = mix\(diffuseColor.rgb, vec3\(.120.*\n/, '\n') };
 
 // Adds world-space detail to a lit material. Only for things that stand still.
 export function surface(material, kind = 'plain') {
   if (material.userData.surfaced) return material;
   material.userData.surfaced = true;
-  const code = KIND[kind];
-  const flat = kind === 'ground' || kind === 'dirt' || kind === 'asphalt';
+  const { code, tex, gloss = 0, indoor, attr } = KIND[kind];
+  const flat = ['ground', 'lawn', 'dirt', 'soil', 'asphalt', 'track'].includes(kind) || (kind === 'concrete' && material.polygonOffset);
+  const read = tex
+    ? `uniform sampler2D uTexC, uTexN;
+    const vec3 TONE = vec3(${average[tex].join(',')});`
+    : '';
+  const own = tex ? { uTexC: { value: photo[tex]?.c }, uTexN: { value: photo[tex]?.n } } : {};
   material.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, shared);
+    Object.assign(sh.uniforms, shared, own);
+    if (attr)
+      sh.vertexShader = sh.vertexShader
+        .replace('void main() {', 'attribute vec3 road; varying vec2 vRoad; varying float vVert;\nvoid main() { vRoad = road.xy; vVert = road.z;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('void main() {', GLSL_SURFACE + 'void main() {')
+      .replace('void main() {', GLSL_SURFACE + read + (attr ? 'varying vec2 vRoad; varying float vVert;\n' : '') + 'float gloss = ' + gloss.toFixed(3) + ';\nvoid main() {')
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
@@ -197,24 +316,42 @@ export function surface(material, kind = 'plain') {
           float fw = length(fwidth(wp));
           float h = 0.;
           vec3 tilt = vec3(0.);
-          ${code}
+          ${
+            tex && code.includes('px(')
+              ? `vec3 axU = an.y > .7 || an.x <= an.z ? vec3(1., 0., 0.) : vec3(0., 0., 1.), axV = an.y > .7 ? vec3(0., 0., 1.) : vec3(0., 1., 0.);`
+              : ''
+          }
+          ${code.replace(/px\((.+?), ([\d.]+)\)/, (_, u, k) => `(leanBy(texture2D(uTexN, ${u}).xy, ${k}, axU, axV, tilt), texture2D(uTexC, ${u}).rgb)`)}
           normal = sfBump(-vViewPosition, normal, h);
           normal = normalize(normal + mat3(viewMatrix) * tilt);
           ${
             flat
               ? `// contact shade beside solid things, and sun shadows past the live shadow map
-          vec2 fuv = wp.xz / ${FIELD.toFixed(1)} + .5;
+          vec2 fuv = fieldUv(wp.xz);
           float contact = texture2D(uField, fuv, 3.4).g * .6 + texture2D(uField, fuv, 4.6).g * .8;
           diffuseColor.rgb *= 1. - .62 * clamp(contact, 0., 1.);
           float r = distance(wp.xz, uShadowAt.xy) / uShadowAt.z;
           farShade = 1. - texture2D(uField, fuv).b * smoothstep(.78, .95, r);
           farShade *= cloudShade(wp.xz);`
               : `// grime and bounce shade where walls meet the ground
-          diffuseColor.rgb *= mix(.58, 1., smoothstep(-.1, 1.1, wp.y + .5 * max(wn.y, 0.)));`
+          diffuseColor.rgb *= mix(.58, 1., smoothstep(-.1, 1.1, wp.y - groundAt(wp.xz) + .5 * max(wn.y, 0.)));`
           }
         }`,
       )
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= farShade;');
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        ${
+          gloss
+            ? `#if NUM_DIR_LIGHTS > 0
+        { // sheen of worn asphalt and paint against the sun
+          vec3 hv = normalize(directionalLights[0].direction + normalize(vViewPosition));
+          vec3 sunlit = reflectedLight.directDiffuse / max(diffuseColor.rgb, .004);
+          reflectedLight.directDiffuse += sunlit * gloss * pow(max(dot(normal, hv), 0.), 26.);
+        }
+        #endif`
+            : ''
+        }
+        ${indoor ? `reflectedLight.indirectDiffuse = diffuseColor.rgb * vec3(${indoor}) * (.55 + .25 * normal.y);` : ''}
+        reflectedLight.directDiffuse *= farShade;`);
   };
   material.customProgramCacheKey = () => 'surface:' + kind;
   return material;
@@ -254,14 +391,15 @@ export function bakeField(renderer, scene, size) {
       blendEquation: THREE.MaxEquation,
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneFactor,
-      vertexShader: `varying float wy; void main(){
+      uniforms: { uNoise: shared.uNoise, uField: { value: blank }, uShadowAt: shared.uShadowAt, uTime: shared.uTime, uHigh: shared.uHigh, uPlan: shared.uPlan },
+      vertexShader: `${GLSL_FIELD} varying float wy; void main(){
         vec4 w = vec4(position, 1.);
         #ifdef USE_INSTANCING
           w = instanceMatrix * w;
         #endif
-        w = modelMatrix * w; wy = w.y;
+        w = modelMatrix * w; w.y -= groundAt(w.xz); wy = w.y;
         ${body}
-        gl_Position = vec4(w.xz / ${(FIELD / 2).toFixed(1)}, 0., 1.);
+        gl_Position = vec4(fieldUv(w.xz) * 2. - 1., 0., 1.);
       }`,
       fragmentShader: `varying float wy; void main(){ ${frag} }`,
     });

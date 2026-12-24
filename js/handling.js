@@ -4,6 +4,8 @@
 // Every constant here is a simulator estimate (DJI does not publish them).
 // Units are SI except angles (degrees) and response times (milliseconds).
 
+import { craft } from './craft.js';
+
 export const defaults = {
   // --- stick curves (DJI modes): 0 = linear, higher = softer around centre
   pitch: 0.22,
@@ -96,7 +98,7 @@ export function windAt(p, t, h, world) {
   for (const c of world?.cylinders || []) shelter(p.x - c.x, p.z - c.z, c.r + 1, c.y1);
   const phase = t * 1.6 + p.x * 0.08 + p.z * 0.12;
   const speed =
-    (h.wind * (0.75 + 0.25 * Math.min(2, p.y / 10)) + // stronger higher up
+    (h.wind * (0.75 + 0.25 * Math.min(2, Math.max(0, p.y - (world?.ground?.(p.x, p.z) ?? 0)) / 10)) + // stronger higher up
       h.gust * (0.65 * Math.sin(phase) + 0.35 * Math.sin(phase * 2.63))) *
     (1 - 0.65 * wake);
   const eddy = (0.12 * wake * h.wind + 0.16 * h.gust) * Math.sin(phase * 4);
@@ -115,7 +117,7 @@ export function gpsStep(d, dt, s, mode) {
     state = d.motion;
 
   // --- yaw: rate builds up and dies down at limited angular acceleration
-  const yawRateTarget = -s.yaw * (d.mode === 'S' ? h.yawMax : mode.yawRate) * DEG;
+  const yawRateTarget = -s.yaw * (d.mode === 'S' && craft.id === 'neo2' ? h.yawMax : mode.yawRate) * DEG;
   const yawSlowing = (yawRateTarget - state.spin) * state.spin < 0;
   state.spin = approach(state.spin, yawRateTarget, dt * DEG * (yawSlowing ? h.yawBrake : h.yawAccel));
   d.yaw += state.spin * dt;
@@ -129,7 +131,7 @@ export function gpsStep(d, dt, s, mode) {
 
   // --- position hold: once stopped with sticks centred, lock the spot
   // (so wind cannot push the drone away)
-  const landed = d.pos.y <= d.radius + 0.02 && s.throttle <= 0.05;
+  const landed = d.pos.y <= d.rest + 0.02 && s.throttle <= 0.05;
   const sticksCentred = !s.pitch && !s.roll;
   if (!sticksCentred || landed) state.hold = false;
   else if (!state.hold && Math.hypot(vel.x, vel.z) < 0.12) {
@@ -155,20 +157,21 @@ export function gpsStep(d, dt, s, mode) {
   const wind = d.wind;
   const airFwd = -(vel.x - wind.x) * sinYaw - (vel.z - wind.z) * cosYaw;
   const airSide = (vel.x - wind.x) * cosYaw - (vel.z - wind.z) * sinYaw;
-  const dragFwd = h.drag * airFwd * (0.055 + 0.009 * Math.abs(airFwd)),
-    dragSide = h.drag * airSide * (0.07 + 0.012 * Math.abs(airSide));
+  const drag = h.drag * craft.air;
+  const dragFwd = drag * airFwd * (0.055 + 0.009 * Math.abs(airFwd)),
+    dragSide = drag * airSide * (0.07 + 0.012 * Math.abs(airSide));
   const dragX = dragFwd * sinYaw - dragSide * cosYaw,
     dragZ = dragFwd * cosYaw + dragSide * sinYaw;
 
   // --- vertical: throttle commands a climb / descent rate
   // Flare for a flat-ground landing. Preserve partial stick precision and
   // full descent speed above the approach zone. This is simulator tuning.
-  const height = Math.max(0, d.pos.y - d.radius);
+  const height = Math.max(0, d.pos.y - d.rest);
   const descentLimit = Math.min(mode.vdown, 0.38 + height * 0.95);
   const climbTarget = Math.max(-descentLimit, s.throttle * (s.throttle >= 0 ? mode.vup : mode.vdown));
   state.windY += (wind.y - state.windY) * (1 - Math.exp(-dt * 3));
-  const verticalDrag = (relative) => h.drag * relative * (0.1 + 0.022 * Math.abs(relative));
-  const lift = clamp(G + 4 * (climbTarget - vel.y) * h.lift + verticalDrag(vel.y - state.windY), 3, 18);
+  const verticalDrag = (relative) => drag * relative * (0.1 + 0.022 * Math.abs(relative));
+  const lift = clamp(G + 4 * (climbTarget - vel.y) * h.lift + verticalDrag(vel.y - state.windY), 3, craft.push - 2);
 
   // --- horizontal acceleration command, limited by the max tilt, then by jerk
   const tiltLimit = Math.tan(d.maxTilt * DEG) * lift;
@@ -193,13 +196,13 @@ export function gpsStep(d, dt, s, mode) {
 
   // --- thrust along the body's up axis, with motor lag and ground effect
   const up = d.up.set(0, 1, 0).applyQuaternion(d.quat);
-  const groundEffect = 1 + h.ground * Math.max(0, 1 - (d.pos.y - d.radius) / 0.6) ** 2;
-  const thrustWanted = Math.min(20, lift / up.y / groundEffect);
+  const groundEffect = 1 + h.ground * Math.max(0, 1 - (d.pos.y - d.rest) / 0.6) ** 2;
+  const thrustWanted = Math.min(craft.push, lift / up.y / groundEffect);
   state.thrust += (thrustWanted - state.thrust) * (1 - Math.exp((-dt * 1000) / h.motor));
   const thrust = state.thrust * groundEffect;
   vel.x += (up.x * thrust + (landed ? 0 : dragX)) * dt;
   vel.z += (up.z * thrust + (landed ? 0 : dragZ)) * dt;
   vel.y += (up.y * thrust - G - verticalDrag(vel.y - wind.y)) * dt;
   if (landed && s.throttle <= 0) vel.y = Math.min(0, vel.y);
-  d.throttleOut = state.thrust / 20;
+  d.throttleOut = state.thrust / craft.push;
 }
