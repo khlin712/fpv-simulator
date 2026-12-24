@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 HERE="$PWD"
 SRC="$(cd .. && pwd)"
 NAME="Neo FPV 練習場"
-APP="$HERE/dist/$NAME.app"
+APP="$HERE/dist.noindex/$NAME.app"
 ELECTRON="$HERE/node_modules/electron/dist/Electron.app"
 VERSION="$(node -p "require('./package.json').version")"
 
@@ -17,7 +17,7 @@ fi
 
 echo "1/5 copy Electron"
 rm -rf "$APP"
-mkdir -p "$HERE/dist"
+mkdir -p "$HERE/dist.noindex" # .noindex: keeps this copy out of Spotlight
 cp -R "$ELECTRON" "$APP"
 
 echo "2/5 copy the simulator"
